@@ -24,9 +24,21 @@ printf '2\n3\n' | mqmail send mq://local/math/add/2 --reply-to mq://local/me
 ```
 
 **Status:** the mailbox core works: send, take, finish, return, leases,
-limits, watch, bounces, duplicates, the dispatcher, signatures, and the
-command. The dispatcher needs a WASI runtime (`iwasm`); messages between
-machines (a courier) are not built yet.
+limits, backoff, watch, bounces, duplicates, the dispatcher with a
+breaker per function, signatures with key rotation, quotas, and messages
+between machines (an outbox per host and a courier over SSH). The
+dispatcher needs a WASI runtime (`iwasm`).
+
+```
+# on laptop: ROOT/hosts.conf
+local = laptop
+far = ssh -T -o BatchMode=yes mq@far.example mqmail receive
+# on far: ~mq/.ssh/authorized_keys
+restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...
+
+echo hi | mqmail send mq://far/notes --from mq://local/me
+mqmail courier --once        # or run it as a service
+```
 
 ```
 pub=$(mqmail keygen ~/.mqmail.key)        # on the sender
