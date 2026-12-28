@@ -45,6 +45,9 @@ struct mq_box {
     int signatures;           /* box.conf signatures=yes (REQ-061) */
     char keys[8192];          /* box.conf keys=: ALG:BASE64[@DATE], comma-separated */
     long date_window;         /* seconds, for signed messages (REQ-114) */
+    long backoff;             /* seconds before the first retry (REQ-120) */
+    long backoff_limit;       /* the longest backoff (REQ-121) */
+    int order_skip;           /* order=skip (REQ-123), else strict (REQ-122) */
     int got_fd;               /* got/: the IDs of signed messages (REQ-094) */
     long last_sec, last_usec; /* the newest name in new/ and cur/ at the open */
 };
@@ -236,12 +239,20 @@ static int read_conf(mq_box *b)
         NUMBER("byte_limit", byte_limit)
         NUMBER("reserve", reserve)
         NUMBER("date_window", date_window)
+        NUMBER("backoff", backoff)
+        NUMBER("backoff_limit", backoff_limit)
         NUMBER("max_age", max_age)
         NUMBER("time_limit", time_limit)
         NUMBER("memory_limit", memory_limit)
 #undef NUMBER
         if (strcmp(line, "durable") == 0) {
             b->durable = strcmp(eq + 1, "no") != 0;
+        } else if (strcmp(line, "order") == 0) {
+            if (strcmp(eq + 1, "skip") != 0 && strcmp(eq + 1, "strict") != 0) {
+                errno = EINVAL;
+                return MQ_ERR;
+            }
+            b->order_skip = strcmp(eq + 1, "skip") == 0;
         } else if (strcmp(line, "signatures") == 0) {
             b->signatures = strcmp(eq + 1, "no") != 0;
         } else if (strcmp(line, "keys") == 0) {
@@ -405,6 +416,8 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     b->lease = 300;
     b->reserve = 1;
     b->date_window = 86400;
+    b->backoff = 1;
+    b->backoff_limit = 300;
     b->time_limit = 10;
     b->memory_limit = 64L * 1024 * 1024;
     n = snprintf(b->path, sizeof b->path, "%s/%s", root, name);
@@ -928,6 +941,98 @@ static void pick_fn(void *ctx, const char *name)
     strcpy(p->best, name);
 }
 
+/* The next message of new/ for a take (REQ-020, REQ-122, REQ-123): a
+ * file whose mtime is after now waits for its backoff. In nanoseconds:
+ * a backoff of 1 s must not end 0.9 s early. */
+struct ready_ctx {
+    int fd;
+    struct timespec now;
+    int strict;
+    char best[MQ_NAME_MAX];
+    struct timespec best_mtime;
+    struct timespec next;     /* the first mtime after now of a waiting file; 0: none */
+};
+
+static int ts_after(const struct timespec *a, const struct timespec *b)
+{
+    return a->tv_sec > b->tv_sec || (a->tv_sec == b->tv_sec && a->tv_nsec > b->tv_nsec);
+}
+
+static void ready_fn(void *ctx, const char *name)
+{
+    struct ready_ctx *r = ctx;
+    struct stat st;
+
+    if (strlen(name) >= sizeof r->best)
+        return;
+    if (r->strict && r->best[0] != '\0' && strcmp(name, r->best) >= 0)
+        return;
+    if (fstatat(r->fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode))
+        return;
+    if (!r->strict && ts_after(&st.st_mtim, &r->now)) {
+        if ((r->next.tv_sec == 0 && r->next.tv_nsec == 0) || ts_after(&r->next, &st.st_mtim))
+            r->next = st.st_mtim;
+        return;
+    }
+    if (r->best[0] != '\0' && strcmp(name, r->best) >= 0)
+        return;
+    strcpy(r->best, name);
+    r->best_mtime = st.st_mtim;
+}
+
+/* best: the name to take, or "" (then next: when to look again, 0: never). */
+static int pick_ready(mq_box *box, const struct timespec *now, char *best, size_t len,
+                      struct timespec *next)
+{
+    struct ready_ctx r;
+
+    memset(&r, 0, sizeof r);
+    r.fd = box->fd[F_NEW];
+    r.now = *now;
+    r.strict = !box->order_skip;
+    if (each_entry(box->fd[F_NEW], ready_fn, &r) != MQ_OK)
+        return MQ_ERR;
+    if (r.strict && r.best[0] != '\0' && ts_after(&r.best_mtime, now)) {
+        r.next = r.best_mtime;          /* the oldest waits, and so do the others */
+        r.best[0] = '\0';
+    }
+    snprintf(best, len, "%s", r.best);
+    *next = r.next;
+    return MQ_OK;
+}
+
+/* A little at random, for the backoff (no rand state of the program). */
+static unsigned long jitter_state;
+
+static unsigned long jitter(void)
+{
+    if (jitter_state == 0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        jitter_state = ((unsigned long)ts.tv_nsec ^ ((unsigned long)getpid() << 16)) | 1;
+    }
+    jitter_state ^= jitter_state << 13;
+    jitter_state ^= jitter_state >> 7;
+    jitter_state ^= jitter_state << 17;
+    jitter_state &= 0xffffffffUL;
+    return jitter_state;
+}
+
+/* The backoff before try n+1 (REQ-120, REQ-121), in ms. */
+static long backoff_ms(const mq_box *b, int tries)
+{
+    long ms = b->backoff * 1000L;
+    int i;
+
+    if (ms <= 0)
+        return 0;
+    for (i = 1; i < tries && ms < b->backoff_limit * 1000L; i++)
+        ms *= 2;
+    if (ms > b->backoff_limit * 1000L)
+        ms = b->backoff_limit * 1000L;
+    return ms + (long)(jitter() % (unsigned long)(ms / 4 + 1));
+}
+
 /* name without ",T=N", and with the try count n. */
 static int with_tries(const char *name, int n, char *out, size_t outlen)
 {
@@ -1207,11 +1312,11 @@ int mq_take(mq_box *box, char *path, size_t pathlen)
         /* Else the oldest in new/ (REQ-020). The mtime starts the lease;
          * it is set before the rename, so the file is never in cur/ with
          * an old mtime. Two receivers: one rename succeeds (REQ-021). */
-        p.fd = box->fd[F_NEW];
-        p.ended_before = 0;
-        p.best[0] = '\0';
-        if (each_entry(box->fd[F_NEW], pick_fn, &p) != MQ_OK)
-            return MQ_ERR;
+        {
+            struct timespec next;
+            if (pick_ready(box, &now, p.best, sizeof p.best, &next) != MQ_OK)
+                return MQ_ERR;
+        }
         if (p.best[0] == '\0')
             return MQ_EMPTY;
         if (utimensat(box->fd[F_NEW], p.best, NULL, AT_SYMLINK_NOFOLLOW) != 0) {
@@ -1279,6 +1384,25 @@ int mq_return(mq_box *box, const char *path)
     to = tries > box->try_limit ? F_DEAD : F_NEW;   /* REQ-025 */
     if (to == F_DEAD)
         return dead_letter(box, F_CUR, name, next, "too many tries");
+    {
+        /* REQ-120: the mtime is the time of the next try. It is set
+         * before the rename, so no take sees the file in new/ too early. */
+        long ms = backoff_ms(box, tries);
+        if (ms > 0) {
+            struct timespec t[2];
+            if (mq__clock(&t[0]) != 0)
+                return MQ_ERR;
+            t[0].tv_sec += ms / 1000;
+            t[0].tv_nsec += (ms % 1000) * 1000000L;
+            if (t[0].tv_nsec >= 1000000000L) {
+                t[0].tv_sec++;
+                t[0].tv_nsec -= 1000000000L;
+            }
+            t[1] = t[0];
+            if (utimensat(box->fd[F_CUR], name, t, AT_SYMLINK_NOFOLLOW) != 0)
+                return MQ_ERR;
+        }
+    }
     if (renameat(box->fd[F_CUR], name, box->fd[to], next) != 0)
         return MQ_ERR;
     if (box->durable && fsync(box->fd[to]) != 0)
@@ -1320,11 +1444,11 @@ int mq_peek(mq_box *box, char *path, size_t pathlen)
     struct pick_ctx p;
     int n;
 
-    p.fd = box->fd[F_NEW];
-    p.ended_before = 0;
-    p.best[0] = '\0';
-    if (each_entry(box->fd[F_NEW], pick_fn, &p) != MQ_OK)
-        return MQ_ERR;
+    {
+        struct timespec now, next;
+        if (mq__clock(&now) != 0 || pick_ready(box, &now, p.best, sizeof p.best, &next) != MQ_OK)
+            return MQ_ERR;
+    }
     if (p.best[0] == '\0')
         return MQ_EMPTY;
     n = snprintf(path, pathlen, "%s/new/%s", box->path, p.best);
@@ -1412,19 +1536,42 @@ static void ended_fn(void *ctx, const char *name)
         c->removed++;
 }
 
-/* new/, and the messages in cur/ whose lease has ended (REQ-023): what a
- * take can give now. For the dispatcher, which must see a message that a
- * crashed worker left in cur/. */
+/* 1 when a take can give a message of new/ now; else 0, and *wait_ms is
+ * the time until one is ready (-1: none in new/). For mq_watch. */
+int mq__ready(mq_box *box, long *wait_ms)
+{
+    struct timespec now, next;
+    char best[MQ_NAME_MAX];
+
+    *wait_ms = -1;
+    if (mq__clock(&now) != 0 || pick_ready(box, &now, best, sizeof best, &next) != MQ_OK)
+        return 0;
+    if (best[0] != '\0')
+        return 1;
+    if (next.tv_sec != 0 || next.tv_nsec != 0) {
+        *wait_ms = (long)(next.tv_sec - now.tv_sec) * 1000L + (next.tv_nsec - now.tv_nsec) / 1000000L + 1;
+        if (*wait_ms < 1)
+            *wait_ms = 1;
+    }
+    return 0;
+}
+
+/* What a take can give now: a ready message of new/, or a message in cur/
+ * whose lease has ended (REQ-023). For the dispatcher, which must see a
+ * message that a crashed worker left in cur/. */
 size_t mq__count_ready(mq_box *box)
 {
     struct timespec now;
     struct old_ctx c;
+    long wait;
 
+    if (mq__ready(box, &wait))
+        return 1;
     if (mq__clock(&now) != 0)
-        return mq__count_new(box);
+        return 0;
     c.fd = box->fd[F_CUR];
     c.before = now.tv_sec - box->lease + 1;     /* mtime <= now - lease */
     c.removed = 0;
     each_entry(box->fd[F_CUR], ended_fn, &c);
-    return mq__count_new(box) + (size_t)c.removed;
+    return (size_t)c.removed;
 }

@@ -5,7 +5,8 @@
  * -DMQ_POLL_ONLY, a check of new/ each 1 s.
  *
  * Each backend first sets its watch and then looks in new/, so a message
- * that arrives between the two is not missed.
+ * that arrives between the two is not missed. A message that waits for its
+ * backoff (REQ-120) is not ready; the wait ends when it is.
  */
 #if !defined(MQ_POLL_ONLY) && (defined(__APPLE__) || defined(__FreeBSD__) || \
     defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__))
@@ -78,13 +79,18 @@ int mq_watch(mq_box *box, int timeout_ms)
         char buf[4096];
         int r, wait;
 
-        if (mq__count_new(box) > 0) {
+        long next;
+
+        if (mq__ready(box, &next)) {
             rc = MQ_OK;
             break;
         }
         wait = remaining(deadline);
         if (wait == 0)
             break;
+        /* A message that waits for its backoff is ready at a known time. */
+        if (next >= 0 && (wait < 0 || next < wait))
+            wait = (int)(next > 2000000000L ? 2000000000L : next);
         p.fd = fd;
         p.events = POLLIN;
         r = poll(&p, 1, wait);
@@ -120,13 +126,18 @@ int mq_watch(mq_box *box, int timeout_ms)
         struct timespec ts, *tsp = NULL;
         int r, wait;
 
-        if (mq__count_new(box) > 0) {
+        long next;
+
+        if (mq__ready(box, &next)) {
             rc = MQ_OK;
             break;
         }
         wait = remaining(deadline);
         if (wait == 0)
             break;
+        /* A message that waits for its backoff is ready at a known time. */
+        if (next >= 0 && (wait < 0 || next < wait))
+            wait = (int)(next > 2000000000L ? 2000000000L : next);
         if (wait > 0) {
             ts.tv_sec = wait / 1000;
             ts.tv_nsec = (long)(wait % 1000) * 1000000;
@@ -152,13 +163,17 @@ int mq_watch(mq_box *box, int timeout_ms)
         struct timespec ts;
         int wait;
 
-        if (mq__count_new(box) > 0)
+        long next;
+
+        if (mq__ready(box, &next))
             return MQ_OK;
         wait = remaining(deadline);
         if (wait == 0)
             return MQ_EMPTY;
         if (wait < 0 || wait > POLL_INTERVAL_MS)
             wait = POLL_INTERVAL_MS;
+        if (next >= 0 && next < wait)
+            wait = (int)next;
         ts.tv_sec = wait / 1000;
         ts.tv_nsec = (long)(wait % 1000) * 1000000;
         while (nanosleep(&ts, &ts) != 0 && errno == EINTR)

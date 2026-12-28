@@ -327,7 +327,7 @@ int main(void)
 
     /* Supervision: 3 failures in 60 s pause the function. */
     module("bad", "fail", "fail\n");
-    b = function_box("mq://local/bad/fail/0", NOLIMIT "try_limit=10\n");
+    b = function_box("mq://local/bad/fail/0", NOLIMIT "try_limit=10\nbackoff=0\n");
     call(b, "", NULL, NULL, 0);
     t0 = now_s();
     mq_dispatch(root, runtime, 1, 1);

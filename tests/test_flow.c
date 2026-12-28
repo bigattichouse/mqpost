@@ -185,7 +185,7 @@ static void test_dead_bounce(void)
     char path[4096];
     int i;
 
-    make_box("fails", "try_limit=1\ndurable=no\n");
+    make_box("fails", "try_limit=1\nbackoff=0\ndurable=no\n");
     b = open_box("fails");
     memset(&h, 0, sizeof h);
     h.from = "mq://local/caller";

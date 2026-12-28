@@ -74,6 +74,8 @@ ok $? "V-070 cli-and-lib: the C program gets the body that the command sent"
 
 # The README flow: take, body, finish; and return.
 echo flow > "$IN"
+"$MQ" count flow > /dev/null
+echo backoff=0 > "$ROOT/root/flow/box.conf"
 "$MQ" send mq://local/flow < "$IN" > /dev/null
 m=$("$MQ" take flow) && [ "$("$MQ" body "$m")" = flow ] && [ "$("$MQ" header "$m" To)" = mq://local/flow ] &&
     "$MQ" return "$m" && m=$("$MQ" take flow) && case $m in *,T=1) true;; *) false;; esac &&

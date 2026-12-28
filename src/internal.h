@@ -60,7 +60,8 @@ int mq__tries(const char *name);
 int mq__new_fd(const mq_box *box);
 const char *mq__path(const mq_box *box);
 size_t mq__count_new(mq_box *box);
-size_t mq__count_ready(mq_box *box);   /* new/ and cur/ with an ended lease */
+size_t mq__count_ready(mq_box *box);   /* > 0: a take can give a message now */
+int mq__ready(mq_box *box, long *wait_ms);  /* 1: a message of new/ is ready */
 
 /* A copy of a WebAssembly module whose memories have a maximum of no more
  * than max_pages (64 KiB each; REQ-093). 0; -1: not a module that mqmail

@@ -82,6 +82,30 @@ int main(void)
     ok(rc == MQ_EMPTY && now_ms() - t0 >= 290 && now_ms() - t0 < 1500,
        ID ": MQ_EMPTY after the timeout of 300 ms");
     mq_close(b);
+
+    /* A message that waits for its backoff wakes the watch when it ends,
+     * with no change in new/. */
+    {
+        char p[4096], path[4096];
+        long took;
+        snprintf(p, sizeof p, "%s/later", root);
+        if (mq_open(root, "later", 0, &b) != MQ_OK)
+            return 2;
+        mq_close(b);
+        snprintf(p, sizeof p, "%s/later/box.conf", root);
+        write_text(p, "backoff=1\ndurable=no\n");
+        mq_open(root, "later", 0, &b);
+        mq_send(b, NULL, "x\n", 2, NULL, 0);
+        mq_take(b, path, sizeof path);
+        mq_return(b, path);
+        t0 = now_ms();
+        rc = mq_watch(b, 5000);
+        took = now_ms() - t0;
+        printf("# woke %ld ms after the return\n", took);
+        ok(rc == MQ_OK && took >= 900 && took <= LIMIT_MS + 1300,
+           ID ": a watch wakes when the backoff of a message ends (%ld ms)", took);
+        mq_close(b);
+    }
     remove_tree(root);
     free(root);
     return tap_done();

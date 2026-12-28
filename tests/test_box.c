@@ -305,6 +305,7 @@ static void test_take(void)
     char path[4096], body[64];
     int rc;
 
+    make_box("take", "backoff=0\n");           /* the try count, not the time */
     b = open_box("take");
     send_text(b, "first\n");
     send_text(b, "second\n");
@@ -337,7 +338,7 @@ static void test_dead(void)
     char path[4096], name[256];
     int i;
 
-    make_box("pill", "try_limit=3\n");
+    make_box("pill", "try_limit=3\nbackoff=0\n");
     b = open_box("pill");
     send_text(b, "pill\n");
     for (i = 0; i < 4; i++) {
@@ -703,6 +704,108 @@ static void test_chaos(void)
        "crashes: with crashes at random, each of 2000 messages is in done one time");
 }
 
+/* V-120 to V-123, with a clock of the test. */
+static void test_backoff(void)
+{
+    mq_box *b;
+    char path[4096], body[64], name[256], p[4400];
+    struct stat st;
+    struct timespec t0;
+    double waits[4];
+    int i, rc;
+
+    clock_gettime(CLOCK_REALTIME, &fake_now);
+    fake_now.tv_sec += 20000;
+    mq__clock = fake_clock;
+
+    /* V-120: a backoff of 1 s. */
+    make_box("retry", "backoff=1\nbackoff_limit=4\ntry_limit=10\ndurable=no\n");
+    b = open_box("retry");
+    send_text(b, "again\n");
+    mq_take(b, path, sizeof path);
+    mq_return(b, path);
+    t0 = fake_now;
+    fake_now.tv_nsec += 500000000L;
+    if (fake_now.tv_nsec >= 1000000000L) {
+        fake_now.tv_sec++;
+        fake_now.tv_nsec -= 1000000000L;
+    }
+    ok(mq_take(b, path, sizeof path) == MQ_EMPTY, "V-120 backoff: no message 0.5 s after the return");
+    fake_now = t0;
+    fake_now.tv_sec += 2;
+    rc = mq_take(b, path, sizeof path);
+    ok(rc == MQ_OK, "V-120 backoff: the message 2 s after the return");
+
+    /* V-121: the backoffs of 4 returns, from the mtimes. */
+    for (i = 0; i < 4; i++) {
+        if (i > 0) {
+            fake_now.tv_sec += 10;
+            mq_take(b, path, sizeof path);
+        }
+        t0 = fake_now;
+        mq_return(b, path);
+        only_in(root, "retry", "new", name, sizeof name);
+        snprintf(p, sizeof p, "%s/retry/new/%s", root, name);
+        stat(p, &st);
+        waits[i] = (double)(st.st_mtim.tv_sec - t0.tv_sec) + (st.st_mtim.tv_nsec - t0.tv_nsec) / 1e9;
+    }
+    printf("# backoffs: %.3f %.3f %.3f %.3f s (tries 2 to 5)\n", waits[0], waits[1], waits[2], waits[3]);
+    /* The first return was the try count 1 (V-120); these are 2 to 5. */
+    ok(waits[0] >= 2.0 && waits[0] <= 2.5 && waits[1] >= 4.0 && waits[1] <= 5.0,
+       "V-121 backoff-growth: two times longer for each try");
+    ok(waits[2] >= 4.0 && waits[2] <= 5.0 && waits[3] >= 4.0 && waits[3] <= 5.0,
+       "V-121 backoff-growth: no more than the backoff limit of 4 s, plus 25 %%");
+    mq_close(b);
+    {
+        /* The first backoff alone: 1 s to 1.25 s. */
+        make_box("first", "backoff=1\ndurable=no\n");
+        b = open_box("first");
+        send_text(b, "x\n");
+        mq_take(b, path, sizeof path);
+        t0 = fake_now;
+        mq_return(b, path);
+        only_in(root, "first", "new", name, sizeof name);
+        snprintf(p, sizeof p, "%s/first/new/%s", root, name);
+        stat(p, &st);
+        waits[0] = (double)(st.st_mtim.tv_sec - t0.tv_sec) + (st.st_mtim.tv_nsec - t0.tv_nsec) / 1e9;
+        ok(waits[0] >= 1.0 && waits[0] <= 1.25, "V-121 backoff-growth: 1 s to 1.25 s after the first return (%.3f s)",
+           waits[0]);
+        mq_close(b);
+    }
+
+    /* V-122 and V-123: two messages; the first waits. */
+    make_box("strict", "backoff=60\ndurable=no\n");
+    make_box("skip", "backoff=60\norder=skip\ndurable=no\n");
+    b = open_box("strict");
+    send_text(b, "one\n");
+    send_text(b, "two\n");
+    mq_take(b, path, sizeof path);
+    mq_return(b, path);
+    ok(mq_take(b, path, sizeof path) == MQ_EMPTY, "V-122 order-strict: no message while the first one waits");
+    fake_now.tv_sec += 100;
+    rc = mq_take(b, path, sizeof path);
+    body_of(path, body, sizeof body);
+    ok(rc == MQ_OK && strcmp(body, "one\n") == 0, "V-122 order-strict: after its backoff, the first message first");
+    mq_close(b);
+    b = open_box("skip");
+    send_text(b, "one\n");
+    send_text(b, "two\n");
+    mq_take(b, path, sizeof path);
+    mq_return(b, path);
+    rc = mq_take(b, path, sizeof path);
+    body_of(path, body, sizeof body);
+    ok(rc == MQ_OK && strcmp(body, "two\n") == 0, "V-123 order-skip: the second message while the first one waits");
+    mq_finish(b, path);
+    {
+        long wait;
+        int ready = mq__ready(b, &wait);
+        ok(ready == 0 && wait > 59000 && wait <= 75001,
+           "backoff: mq_watch knows when the waiting message is ready (%ld ms)", wait);
+    }
+    mq_close(b);
+    mq__clock = real_clock;
+}
+
 static void test_existing(void)
 {
     char p[4096];
@@ -808,6 +911,7 @@ int main(void)
     test_clock_step();
     mq__clock = real_clock;
     test_chaos();
+    test_backoff();
     test_existing();
     test_symlink();
     test_race();
