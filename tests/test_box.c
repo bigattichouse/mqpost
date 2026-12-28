@@ -590,6 +590,82 @@ static int real_clock(struct timespec *ts)
     return clock_gettime(CLOCK_REALTIME, ts);
 }
 
+/* Crashes at random: 8 receivers take 2000 messages; on 10% of takes a
+ * receiver drops its message, as a crash does, so it stays in cur/ until
+ * its lease (1 s) ends. Each message must end in done/ one time. */
+static void test_chaos(void)
+{
+    char p[4096], body[64];
+    mq_box *b;
+    int i, status, dropped = 0, n = 0, bad = 0;
+    static char seen[2001];
+    DIR *d;
+    struct dirent *e;
+
+    make_box("chaos", "lease=1\ntry_limit=100\ndurable=no\n");
+    b = open_box("chaos");
+    for (i = 1; i <= 2000; i++) {
+        snprintf(body, sizeof body, "%d\n", i);
+        send_text(b, body);
+    }
+    mq_close(b);
+    for (i = 0; i < 8; i++) {
+        if (fork() == 0) {
+            unsigned long r = 2463534242UL + (unsigned long)i * 7919;
+            char path[4096];
+            int drops = 0;
+            b = open_box("chaos");
+            for (;;) {
+                int rc = mq_take(b, path, sizeof path);
+                if (rc == MQ_EMPTY) {
+                    struct timespec ts = { 0, 100000000L };
+                    if (mq_count(b) == 0)
+                        break;
+                    nanosleep(&ts, NULL);       /* the dropped ones wait for their lease */
+                    continue;
+                }
+                if (rc != MQ_OK)
+                    _exit(100);
+                r ^= r << 13; r ^= r >> 17; r ^= r << 5; r &= 0xffffffffUL;
+                if (r % 10 == 0) {
+                    drops++;                    /* "crash": no finish, no return */
+                    continue;
+                }
+                mq_finish(b, path);
+            }
+            mq_close(b);
+            _exit(drops > 99 ? 99 : drops);
+        }
+    }
+    for (i = 0; i < 8; i++) {
+        wait(&status);
+        if (WIFEXITED(status) && WEXITSTATUS(status) < 100)
+            dropped += WEXITSTATUS(status);
+        else
+            bad++;
+    }
+    snprintf(p, sizeof p, "%s/chaos/done", root);
+    d = opendir(p);
+    while (d && (e = readdir(d)) != NULL) {
+        char path[4400];
+        long v;
+        if (e->d_name[0] == '.')
+            continue;
+        snprintf(path, sizeof path, "%s/%s", p, e->d_name);
+        body_of(path, body, sizeof body);
+        v = strtol(body, NULL, 10);
+        if (v < 1 || v > 2000 || seen[v]++)
+            bad++;
+        n++;
+    }
+    if (d)
+        closedir(d);
+    printf("# chaos: %d drops; %d in done\n", dropped, n);
+    ok(bad == 0 && n == 2000 && dropped > 0 && count_in(root, "chaos", "new") == 0 &&
+       count_in(root, "chaos", "cur") == 0 && count_in(root, "chaos", "dead") == 0,
+       "crashes: with crashes at random, each of 2000 messages is in done one time");
+}
+
 static void test_existing(void)
 {
     char p[4096];
@@ -694,6 +770,7 @@ int main(void)
     test_message_limit();
     test_clock_step();
     mq__clock = real_clock;
+    test_chaos();
     test_existing();
     test_symlink();
     test_race();
