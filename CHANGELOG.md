@@ -56,6 +56,9 @@ All important changes to mqmail are in this file. The format is
 - `make install` and `make uninstall` (PREFIX, DESTDIR).
 - Tests for types=, for the dispatcher as a daemon (SIGTERM), and for -j.
 - The flag MQ_EXISTING for mq_open: open a mailbox only if it is there.
+- A man page, doc/mqmail.1; `make install` installs it.
+- A test with crashes at random: 8 receivers and 2000 messages, and each
+  message is in done one time.
 
 ### Changed
 

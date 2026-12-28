@@ -1,0 +1,284 @@
+.TH MQMAIL 1 2026-12-27 mqmail "User Commands"
+.SH NAME
+mqmail \- mailboxes and message queues for functions
+.SH SYNOPSIS
+.B mqmail send
+.I ADDRESS
+.RB [ \-\-type
+.IR T ]
+.RB [ \-\-from
+.IR A ]
+.RB [ \-\-reply\-to
+.IR A ]
+.RB [ \-\-in\-reply\-to
+.IR ID ]
+.RB [ \-\-expires
+.IR SECS ]
+.RB [ \-\-ephemeral ]
+.RB [ \-\-raw ]
+.RI < body
+.br
+.B mqmail take
+.I BOX
+.RB [ \-\-ephemeral ]
+.br
+.B mqmail watch
+.I BOX
+.RB [ \-\-timeout
+.IR SECS ]
+.RB [ \-\-ephemeral ]
+.br
+.B mqmail finish
+.I PATH
+|
+.B return
+.I PATH
+.br
+.B mqmail count
+.I BOX
+|
+.B clean
+.I BOX
+.B \-\-older\-than
+.I SECS
+.br
+.B mqmail show
+.I PATH
+|
+.B header
+.I PATH NAME
+|
+.B body
+.I PATH
+.br
+.B mqmail dispatch
+.RB [ \-j
+.IR N ]
+.RB [ \-\-once ]
+.RB [ \-\-runtime
+.IR PATH ]
+.br
+.B mqmail keygen
+.I FILE
+|
+.B pubkey
+.I FILE
+|
+.B sign
+.I FILE
+.RI < message
+.SH DESCRIPTION
+A mailbox is a directory with the folders
+.IR tmp ,
+.IR new ,
+.IR cur ,
+.IR done ,
+and
+.IR dead ,
+with Maildir semantics: a sender writes a message into
+.I tmp
+and renames it into
+.IR new ;
+a receiver claims the oldest message by a rename into
+.IR cur ,
+and then files it in
+.I done
+(finish) or puts it back in
+.I new
+with one more try (return).
+There is no daemon and no lock.
+.PP
+A message is a small text file: headers, an empty line, and a body.
+The headers are a closed set:
+.BR From ,
+.BR To ,
+.BR Date ,
+.BR Message\-ID ,
+.BR In\-Reply\-To ,
+.BR Reply\-To ,
+.BR Expires ,
+.BR Type ,
+.BR Args ,
+and
+.BR Signature .
+.PP
+An address is
+.BI mq:// HOST / MAILBOX
+or
+.BI mq:// HOST / SERVICE / FUNCTION / ARITY\fR.
+The mailbox of a function is
+.IB SERVICE . FUNCTION . ARITY\fR;
+its messages have exactly
+.I ARITY
+arguments, one per line of the body.
+Only this machine is supported as
+.IR HOST :
+.BR local ,
+.BR localhost ,
+or the host name.
+.SH COMMANDS
+.TP
+.B send
+Send the body on stdin to
+.IR ADDRESS ,
+and print the new Message-ID.
+The mailbox is made if it is not there.
+With
+.BR \-\-raw ,
+stdin is a whole message (headers, an empty line, a body).
+.TP
+.B take
+Claim the oldest message and print its path in
+.IR cur .
+A message in
+.I cur
+whose lease has ended (its receiver crashed) comes first, with one more try.
+Nothing is printed when the mailbox is empty.
+.TP
+.B watch
+Wait for a message in
+.I new
+and print its path; it is not claimed.
+With
+.BR \-\-timeout ,
+print nothing after that time.
+.TP
+.BR finish ", " return
+File a taken message in
+.IR done ,
+or put it back in
+.I new
+with one more try; over the try limit, into
+.I dead
+with a bounce to the sender.
+.TP
+.B count
+Print the number of messages in
+.I new
+and
+.IR cur .
+.TP
+.B clean
+Remove the files in
+.I done
+that are older than
+.I SECS
+seconds, and print how many.
+.TP
+.BR show ", " header ", " body
+Print a whole message, one header value, or the body.
+.TP
+.B dispatch
+Run the functions: each message of the mailbox
+.IB S . F . N
+runs
+.IB ROOT /functions/ S / F .wasm
+with a WASI runtime
+.RB ( iwasm ,
+or
+.BR \-\-runtime ,
+or
+.BR $MQMAIL_RUNTIME )
+as
+.IB RUNTIME " \-\-dir=" ROOT /data/ S " " MODULE " " ARG ...
+with no environment.
+Its stdout is the result, sent to the
+.B Reply\-To
+address.
+A run that exits non-zero, or that passes its time limit, returns its
+message.
+A function that fails 3 times in 60 s is paused, with a message to the
+mailbox
+.BR mqmail .
+Up to
+.I N
+functions run at the same time (default 4).
+With
+.BR \-\-once ,
+stop when no message waits; else run until SIGTERM or SIGINT.
+.TP
+.BR keygen ", " pubkey ", " sign
+Make a secret key in
+.I FILE
+(mode 0600) and print its public key; print the public key of
+.IR FILE ;
+or sign the whole message on stdin.
+Send a signed message with
+.BR "send \-\-raw" .
+.SH BOX.CONF
+Each mailbox can have a file
+.I box.conf
+of
+.IB key = value
+lines:
+.TP
+.BR durable= yes|no
+On a disk and fsynced, or ephemeral. The first send decides.
+.TP
+.BI size_limit= BYTES
+The largest message (default 65536).
+.TP
+.BI try_limit= N
+The number of returns before
+.I dead
+(default 5).
+.TP
+.BI lease= SECS
+How long a taken message belongs to its receiver (default 300).
+.TP
+.BI message_limit= N
+The most messages in
+.I new
+(0: no limit).
+.TP
+.BI max_age= SECS
+Older messages go to
+.I dead
+with a bounce (0: no limit).
+.TP
+.BI types= T1,T2
+The only
+.B Type
+values accepted.
+.TP
+.BI time_limit= SECS ", memory_limit=" BYTES
+For a function: the time of a run (default 10) and its memory (default
+64 MiB; 0: no limit).
+.TP
+.BR signatures= yes ", keys=" KEY1,KEY2
+Accept only messages signed by one of these public keys, and each
+Message-ID only one time.
+.SH ENVIRONMENT
+.TP
+.B MQMAIL_ROOT
+The root of the durable mailboxes (default
+.IR ~/.local/share/mqmail ).
+.TP
+.B TMPDIR
+The ephemeral mailboxes are in
+.IB $TMPDIR /mqmail\- UID
+(default
+.IR /tmp ).
+.TP
+.B MQMAIL_RUNTIME
+The WASI runtime of
+.BR dispatch .
+.SH EXIT STATUS
+0 done, 1 an error, 2 usage, 3 refused (size, headers, arity, address,
+signature, a limit), 4 unsafe (a link, a wrong owner or mode).
+.SH EXAMPLES
+.nf
+echo hello | mqmail send mq://local/notes
+m=$(mqmail take notes) && mqmail body "$m" && mqmail finish "$m"
+printf '2\\n3\\n' | mqmail send mq://local/math/add/2 \\
+    \-\-reply\-to mq://local/me
+mqmail clean notes \-\-older\-than 604800
+.fi
+.SH NOTES
+Use a local file system:
+.BR rename (2)
+is not atomic on NFS.
+The library
+.B libmqmail
+has each operation as a C function; see
+.IR mqmail.h .

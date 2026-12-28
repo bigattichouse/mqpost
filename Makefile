@@ -92,16 +92,19 @@ lint:
 	python3 -I "$$(blueprint path ste-lint)" --blueprint-spec $(SPEC)
 
 install: all
-	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include
+	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include \
+	         $(DESTDIR)$(PREFIX)/share/man/man1
 	cp build/mqmail $(DESTDIR)$(PREFIX)/bin/mqmail
 	cp build/libmqmail.a $(DESTDIR)$(PREFIX)/lib/libmqmail.a
 	cp include/mqmail.h $(DESTDIR)$(PREFIX)/include/mqmail.h
 	chmod 0755 $(DESTDIR)$(PREFIX)/bin/mqmail
-	chmod 0644 $(DESTDIR)$(PREFIX)/lib/libmqmail.a $(DESTDIR)$(PREFIX)/include/mqmail.h
+	cp doc/mqmail.1 $(DESTDIR)$(PREFIX)/share/man/man1/mqmail.1
+	chmod 0644 $(DESTDIR)$(PREFIX)/lib/libmqmail.a $(DESTDIR)$(PREFIX)/include/mqmail.h \
+	           $(DESTDIR)$(PREFIX)/share/man/man1/mqmail.1
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/mqmail $(DESTDIR)$(PREFIX)/lib/libmqmail.a \
-	      $(DESTDIR)$(PREFIX)/include/mqmail.h
+	      $(DESTDIR)$(PREFIX)/include/mqmail.h $(DESTDIR)$(PREFIX)/share/man/man1/mqmail.1
 
 clean:
 	rm -rf build

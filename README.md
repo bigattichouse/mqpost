@@ -38,6 +38,8 @@ Run `mqmail clean BOX --older-than 604800` from cron to keep `done/` small. `mak
 
 mqmail needs a local file system: `rename` on NFS is not atomic.
 
+- `doc/mqmail.1` — the man page (`man -l doc/mqmail.1`); `make install`
+  installs it with the command, the library, and `mqmail.h`
 - `spec/requirements.req` — requirements and tests (BluePrint format)
 - `spec/design.md` — the design and its decisions
 - `spec/risks.md` — the risks and their mitigations
