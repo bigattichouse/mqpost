@@ -24,7 +24,9 @@ to the design.
 |---|---|---|---|
 | A message waits too long (a receiver was off) | A late action that is wrong now ("turn the oven on") | `Expires:` per message, a maximum age per mailbox; both go to `dead/` with a bounce | REQ-026, REQ-083 |
 | A message vanishes | The sender waits for ever | Every failure ends in `dead/` and a bounce; nothing is deleted without `done/` or `dead/` | REQ-025, REQ-026 |
-| A flood of messages | The disk fills | A message limit and a size limit per mailbox | REQ-013, REQ-089 |
+| A flood of messages | The disk fills | A message limit, a size limit, a byte limit, and a disk reserve per mailbox; "busy" so senders wait | REQ-013, REQ-089, REQ-130 to REQ-132 |
+| One sender floods a shared mailbox | Other senders can not deliver | A quota per sender (key id or peer) | REQ-133 |
+| Bounces to false sender addresses (backscatter) | mqmail sends spam to third parties | Bounces to another host only for a good signature; a received From of this host is refused; bounces count in quotas | REQ-134, REQ-107 |
 | The disk fills during a send | A part of a message | The part in `tmp/` is removed; the send fails | REQ-088 |
 | A duplicate is found only while `done/` keeps its ID | A copy after a clean is delivered again | The ID index is removed with the old messages; handlers are idempotent where they can be | REQ-082 |
 | `done/` grows without end | The disk fills slowly | `mqmail clean --older-than`; **accepted** for now: the owner runs it (a cron line in the README) | — |
@@ -61,15 +63,21 @@ to the design.
 | A function asks for much memory | The machine runs out | The memory maximum of the module is set to the limit of the function | REQ-093 |
 | A function writes a very large result | The dispatcher uses much memory | A result of 1 MiB or more is a failure | design.md, As built |
 | A function reads other data | Data of another service leaks | One data folder per service, no sockets, no environment | REQ-052 |
-| A function fails three times in a short time | A loop of failures | The function pauses, a message to the `mqmail` mailbox | design.md, Supervision |
+| A function fails for each message | A loop of failures | A breaker: a cooldown that doubles, one try after it, a message to the `mqmail` mailbox | REQ-124 to REQ-127 |
+| One message fails each time | It holds the queue and uses the dispatcher | A backoff that doubles, then the try limit and `dead/` | REQ-120 to REQ-123, REQ-025 |
 | A bug in the WASI runtime | Escape from the sandbox | **Accepted, with care:** a maintained runtime (WAMR), one process per message, the runtime's own limits; update it | — |
 
 ## Messages from other machines
 
 | Risk | Effect | Mitigation | Requirement |
 |---|---|---|---|
-| A false sender | An action from an attacker | Ed25519 signatures, listed keys only, checked before `new/` | REQ-061 |
+| A false sender | An action from an attacker | Ed25519 signatures, listed keys only, checked before `new/` and again at a take | REQ-061, REQ-113 |
+| A peer uses its SSH key for more than delivery | A shell on the receiver | `restrict,command="mqmail receive --peer NAME"` in authorized_keys | design.md, Courier |
+| A receiver passes messages on to other hosts (relay) | mqmail is used to attack third parties | `receive` refuses a To of another host or of an outbox | REQ-106 |
+| A host is off for a long time | The outbox fills the disk | The limits of the outbox, and `max_age` 5 days, then `dead/` | REQ-100, REQ-083 |
+| A recorded transport is decrypted later (quantum) | Messages leak | SSH with the hybrid PQ key exchange (OpenSSH 9.0 or later) | design.md, Courier |
+| Ed25519 breaks (quantum) | Signed false messages | **Open:** a hybrid with ML-DSA; the algorithm is in each signature, so a new one can come in | REQ-110 |
 | A replay of a good signed message | The action runs again | A `Message-ID` that the mailbox already got is refused | REQ-094 |
-| A stolen key | Signed false messages | **Open:** key rotation and revocation (design.md) | — |
-| `got/` grows with each signed message | The disk fills slowly | **Accepted** for now: about 100 bytes a message; it must stay for the replay check | REQ-094 |
+| A stolen key | Signed false messages | Rotation with two listed keys; revocation by removal, also for queued messages; end dates | REQ-112, REQ-113 |
+| `got/` grows with each signed message | The disk fills slowly | The date window; `clean` removes records older than two windows | REQ-114, REQ-115 |
 | A bug in the vendored crypto | False signatures pass | Monocypher (audited, maintained), its SHA-512 checked at the vendor step; the RFC 8032 test vector in the tests | REQ-061 |

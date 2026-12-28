@@ -165,9 +165,28 @@ neither, a poll every 1 s (REQ-030, REQ-031). The build picks the backend;
   process. Different functions run in parallel (a worker per mailbox, up
   to `-j N`).
 
-Supervision (as OTP): a function that fails three times in 60 s is
-paused, and a message goes to the `mqmail` mailbox. **Open:** restart
-strategies beyond that.
+Supervision (as OTP, with a circuit breaker; decisions 2026-12-28):
+
+- **Backoff** (REQ-120, REQ-121): a return sets the mtime of the file in
+  `new/` to the time of its next try: `backoff` (default 1 s) times 2 for
+  each try before, up to `backoff_limit` (default 300 s), plus up to 25 %
+  at random. A take does not give a file whose mtime is after now.
+- **Order** (REQ-122, REQ-123): `order=strict` (the default) gives no
+  message while the oldest one waits; `order=skip` gives the oldest one
+  that does not wait. `mq_watch` wakes when a message is ready, not only
+  when one is in `new/`.
+- **The breaker** (REQ-124 to REQ-127): failures of 3 different
+  Message-IDs in 60 s open it. It is the file `.breaker` of the mailbox
+  of the function (`until=` and `cooldown=`), so a restart of the
+  dispatcher keeps it. When the cooldown (`cooldown=`, default 10 s) ends,
+  one message runs: a success closes the breaker; a failure opens it
+  again with two times the cooldown, up to 600 s. Each open and close
+  sends a message to the mailbox `mqmail`. `mqmail resume ADDRESS`
+  removes the file. One bad message alone does not open the breaker: its
+  backoff and its try limit stop it.
+- **The dispatcher process** runs under the supervisor of the system
+  (systemd `Restart=on-failure`, launchd, runit); `doc/` has a unit file.
+  All of its state is on disk, so a restart is safe.
 
 **As built (2026-12-27):**
 
@@ -202,12 +221,86 @@ strategies beyond that.
 
 ## Between machines
 
-Out of scope for the first version: mqmail works on one machine. A message
+(The first version was for one machine; the outbox and the courier are in
+scope since 2026-12-28. See "Courier as built" below.) A message
 to another HOST goes to the outbox mailbox `out.HOST`, and a courier (a
 separate program; rsync, scp, or a small sender over SSH) moves it and
 holds it until the other side is reachable, as UUCP and NNCP do. With
 signatures (REQ-061), the receiving side checks each message against the
 keys listed in `box.conf` before it is in `new/`.
+
+**Courier as built (decisions 2026-12-28):**
+
+- **The outbox** (REQ-100): `mq_open_address` of another host opens
+  `out.HOST` with the To header unchanged. The prefix `out.` belongs to
+  outboxes: a function of a service `out` is refused, and a name `out.*`
+  is never a function name. A new outbox gets a box.conf for a host that
+  can be off for days: `try_limit=100000`, `max_age=432000` (5 days, as
+  Postfix's queue lifetime), `backoff_limit=600`.
+- **The transport** (REQ-101): `ROOT/hosts.conf` has `HOST = COMMAND
+  ARG...` lines. The courier runs the command with no shell (split at
+  blanks) and the whole message on stdin, for example
+  `far = ssh -T -o BatchMode=yes mq@far.example mqmail receive`. A new
+  transport (TLS, NNCP, a USB stick) is a new command, not a change to
+  mqmail. The `time_limit` of the outbox stops a transport that hangs.
+- **The exit code of the transport** decides (REQ-102 to REQ-104): 0
+  finish; 3 or 4 dead letter (with a bounce, see REQ-134); any other
+  code, also 5 (busy) and 255 (ssh could not connect), a return with
+  backoff (REQ-120).
+- **`mqmail courier [HOST] [--once]`** takes from each outbox (or one)
+  and runs the transport, one message at a time per host, in order.
+- **`mqmail receive [--peer NAME]`** (REQ-105 to REQ-107) reads one whole
+  message, refuses a To of another host or of an outbox (no relay) and a
+  From of this host, and delivers to the To mailbox with `mq_deliver`'s
+  checks (and signatures, where the box requires them). The far side
+  limits the SSH key of each peer in `authorized_keys`:
+  `restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...`.
+  The key can deliver and do nothing else.
+- **Post-quantum transport:** OpenSSH 9.0 and later use the hybrid key
+  exchange `sntrup761x25519-sha512` by default, and OpenSSH 10 uses
+  `mlkem768x25519-sha256`. The docs ask for OpenSSH 9.0 or later and give
+  the `KexAlgorithms` line. TLS 1.3 with X25519MLKEM768 can be a
+  transport later, with no change to mqmail.
+
+**Keys as built (decisions 2026-12-28):**
+
+- **The form** (REQ-110, REQ-111): `Signature: ALG:KEYID:SIG`, for
+  example `ed25519:0123456789abcdef:BASE64`. KEYID is the first 8 bytes,
+  in hex, of the BLAKE2b-256 of the public key. A key is `ALG:BASE64`; a
+  secret key file holds `ALG:BASE64` of the seed. sign.c has a table of
+  algorithms (name, key and signature sizes, sign, verify); only
+  `ed25519` is in it now. An unknown algorithm is refused.
+- **Expiry** (REQ-112): a listed key can have an end date,
+  `ALG:BASE64@YYYY-MM-DD`; it is good to the end of that day (UTC).
+- **Revocation** is the removal of a key from `keys=` on the receiver; no
+  message can change `keys=`. A take checks the signature again with the
+  keys of now (REQ-113), so a removed key also stops its queued messages.
+- **The date window** (REQ-114): `date_window=` (default 86400 s) for a
+  mailbox with signatures; a signed Date more than that before or after
+  now is refused. `mqmail clean` removes replay records older than two
+  windows (REQ-115), so `got/` no longer grows without end.
+- **Post-quantum signatures, later:** a hybrid of Ed25519 and ML-DSA
+  (FIPS 204) is the plan. **Open:** an ML-DSA signature is about 2.4 KB,
+  more than the line limit of 998 bytes (REQ-084), so the form of a large
+  signature is not decided. The header name `Encryption:` is kept for
+  end-to-end encryption later (X25519, then a hybrid with ML-KEM).
+
+**Floods as built (decisions 2026-12-28):**
+
+- **Busy** (REQ-130): `MQ_EBUSY`, exit code 5, for a refusal that can
+  change: the message limit, the byte limit (`byte_limit=`, REQ-132), the
+  disk reserve (`reserve=`, a percent of the file system, default 1,
+  `fstatvfs`; REQ-131), and the quota (REQ-133). A courier keeps a
+  message that gets 5 and tries again later.
+- **The quota** (`quota=` messages per minute; REQ-133) is a token bucket
+  per sender: the key id of a signed message, else the `--peer` of
+  `mqmail receive`. A local send with no signature has no quota: it is
+  the owner. The buckets are files in `quota/` of the mailbox, changed
+  under an `fcntl` lock. A bounce counts against the quota of its target
+  as the sender `mqmail.bounce`.
+- **No backscatter** (REQ-134): a bounce goes to another host only when
+  the message has a good signature now. `receive` refuses a From of this
+  host (REQ-107), so a local bounce target is always a local sender.
 
 **Later, not now** (2026-12-27): a bridge to AMQP, so that mqmail
 mailboxes can speak to AMQP brokers and clients. Not designed and not
@@ -220,12 +313,20 @@ durable=yes          # or no: ephemeral
 size_limit=65536     # bytes
 try_limit=5
 lease=300            # seconds a taken message belongs to its receiver
+order=strict         # or skip: while a returned message waits (REQ-122)
+backoff=1            # seconds before the first retry; two times for each try
+backoff_limit=300    # seconds, the longest backoff
+byte_limit=0         # bytes in new/ at most; 0: no limit
+reserve=1            # percent of the file system that stays free
+quota=0              # messages per minute for each sender; 0: no quota
+date_window=86400    # seconds, for signed messages
+cooldown=10          # seconds, the first cooldown of the breaker of a function
 time_limit=10        # for a function: seconds a run may take
 memory_limit=67108864  # for a function: bytes
 message_limit=0      # messages in new/ at most; 0: no limit
 max_age=0            # seconds; older messages go to dead/; 0: no limit
 signatures=no        # yes: only messages signed by a key in keys=
-keys=                # Ed25519 public keys, base64, comma-separated
+keys=                # ALG:BASE64[@YYYY-MM-DD], comma-separated
 types=               # if set, the only Type: values accepted
 ```
 
@@ -244,7 +345,14 @@ mqmail clean BOX --older-than SECS   prints the number removed
 ```
 
 Exit codes: 0 done, 1 error, 2 usage, 3 refused (size, headers, arity,
-address), 4 unsafe (a link, a wrong owner or mode).
+address, signature), 4 unsafe (a link, a wrong owner or mode), 5 busy (a
+limit, the disk reserve, a quota: try again later).
+
+```
+mqmail courier [HOST] [--once]      moves the outboxes to their hosts
+mqmail receive [--peer NAME]        one message on stdin, from a transport
+mqmail resume ADDRESS               closes the breaker of a function
+```
 
 The C API is in `include/mqmail.h`; the command is a thin layer over it
 (REQ-070).

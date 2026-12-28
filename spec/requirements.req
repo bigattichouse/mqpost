@@ -20,7 +20,8 @@ not another owner.
 ```blueprint
 Glossary Mqmail {
   names: [mailbox, message, sender, receiver, function, dispatcher, header, body,
-          root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, lease, mqmail],
+          root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, lease, mqmail,
+          outbox, courier, transport, key id, date window, backoff, breaker, quota],
   verbs: [send, take, finish, return, bounce, run, watch, refuse, create, remove, check],
   definitions: {
     "mailbox": "A directory with the folders tmp, new, cur, and done",
@@ -36,6 +37,14 @@ Glossary Mqmail {
     "bounce": "A message that tells the sender that its message was not delivered",
     "dead letter": "A message that failed too many times, in the folder dead",
     "lease": "The time for which a taken message belongs to its receiver only",
+    "outbox": "The mailbox out.HOST that holds the messages for the host HOST",
+    "courier": "The program that moves the messages of an outbox to their host",
+    "transport": "The command that the courier runs to give one message to a host",
+    "key id": "The first 8 bytes of the BLAKE2b hash of a public key, in hex",
+    "date window": "The time before and after now in which the Date of a signed message must be",
+    "backoff": "The time that a returned message waits before its next try",
+    "breaker": "The state of a function that the dispatcher stopped after many failures",
+    "quota": "The number of messages that one sender can send to a mailbox in one minute",
     "function": "A WebAssembly module that handles the messages of one address",
     "dispatcher": "The program that takes messages and runs the function of each message"
   }
@@ -479,7 +488,7 @@ Requirement REQ-089 [unwanted]:
   Verify V-089 message-limit:
     Given a mailbox with a message limit of 100 (exact) and 100 (exact) messages in new.
     When a sender sends one more message.
-    Expect the exit code 3 (exact) from the send.
+    Expect the exit code 5 (exact) from the send.
 
 Requirement REQ-090 [event]:
   When the clock of the system goes back, mqmail shall keep the order of sending for the messages of one sender.
@@ -563,3 +572,296 @@ Requirement REQ-097 [event]:
     Given the mailbox name notes.add.2.
     When a sender sends a message with three arguments to the mailbox by that name.
     Expect the exit code 3 (exact) from the send.
+
+## Between machines
+
+Requirement REQ-100 [event]:
+  When a sender sends to an address of another host, mqmail shall put the message in the outbox of that host.
+  Because a message must wait on the machine of the sender until the courier can move it.
+  Level: system.
+
+  Verify V-100 outbox:
+    Given the address mq://far/notes.
+    When a sender sends one message to the address.
+    Expect one message in the folder new of the mailbox "out.far".
+    Expect the To header mq://far/notes on the message.
+
+Requirement REQ-101 [ubiquitous]:
+  The courier shall get the transport of each host from the file hosts.conf in the root.
+  Because the way to reach a host must change without a change to mqmail.
+  Level: system.
+
+  Verify V-101 transport:
+    Given a hosts.conf line that gives the host "far" a transport command.
+    When the courier runs for the outbox "out.far".
+    Expect the transport command to get the message on its standard input.
+
+Requirement REQ-102 [event]:
+  When the transport of a message exits with the code 0, the courier shall finish the message.
+  Because the other host has the message.
+  Level: system.
+
+  Verify V-102 courier-done:
+    Given a message in the outbox "out.far" and a transport that delivers it.
+    When the courier runs.
+    Expect the message in the folder done of the outbox.
+    Expect the message in the mailbox "notes" of the other root.
+
+Requirement REQ-103 [unwanted]:
+  If the transport of a message exits with the code 3 or 4, then the courier shall move the message into the folder dead.
+  Because the other host refuses the message, and one more try gives the same result.
+  Level: system.
+
+  Verify V-103 courier-refused:
+    Given a message in the outbox "out.far" and a transport that exits with the code 3 (exact).
+    When the courier runs.
+    Expect the message in the folder dead of the outbox.
+
+Requirement REQ-104 [unwanted]:
+  If the transport of a message exits with a code that is not 0, 3, or 4, then the courier shall return the message.
+  Because the other host is busy or out of reach, and a later try can succeed.
+  Level: system.
+
+  Verify V-104 courier-retry:
+    Given a message in the outbox "out.far" and a transport that exits with the code 5 (exact).
+    When the courier runs.
+    Expect the message in the folder new of the outbox.
+    Expect a try count of 1 (exact) on the message.
+
+Requirement REQ-105 [event]:
+  When mqmail receive gets a message, mqmail shall send the message to the mailbox of its To header.
+  Because the other side of a transport must deliver each message to its mailbox.
+  Level: system.
+
+  Verify V-105 receive:
+    Given a message with the To header mq://local/notes.
+    When the message goes to mqmail receive on its standard input.
+    Expect the exit code 0 (exact).
+    Expect the message in the folder new of the mailbox "notes".
+
+Requirement REQ-106 [unwanted]:
+  If the To header of a received message names another host, then mqmail receive shall refuse the message.
+  Because a receiver must not send messages on for other hosts.
+  Level: system.
+
+  Verify V-106 no-relay:
+    Given a message with the To header mq://elsewhere/notes.
+    When the message goes to mqmail receive.
+    Expect the exit code 3 (exact).
+    Expect no outbox "out.elsewhere".
+    Expect the exit code 3 (exact) for the To header mq://local/out.elsewhere.
+
+Requirement REQ-107 [unwanted]:
+  If the From header of a received message names this host, then mqmail receive shall refuse the message.
+  Because a message from another host can not come from this host, and a bounce to it can fill a local mailbox.
+  Level: system.
+
+  Verify V-107 no-local-from:
+    Given a message with the From header mq://local/victim.
+    When the message goes to mqmail receive.
+    Expect the exit code 3 (exact).
+
+## Keys
+
+Requirement REQ-110 [ubiquitous]:
+  mqmail shall put the algorithm and the key id in each Signature header.
+  Because a receiver must find the key and the algorithm without a try of each key.
+  Level: system.
+
+  Verify V-110 signature-form:
+    Given a message that mqmail signs with an Ed25519 key.
+    When a receiver reads its Signature header.
+    Expect the algorithm name "ed25519" (exact) in the header.
+    Expect the key id of the key in the header.
+    Expect a good signature in the header.
+
+Requirement REQ-111 [unwanted]:
+  If a Signature header has an algorithm that mqmail does not know, then mqmail shall refuse the message.
+  Because an unknown algorithm must not pass as a good signature.
+  Level: system.
+
+  Verify V-111 unknown-algorithm:
+    Given a mailbox that requires signatures and a message with the algorithm "rot13".
+    When a sender sends the message.
+    Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-112 [unwanted]:
+  If a listed key is past its end date, then mqmail shall refuse a message that the key signed.
+  Because the damage of a stolen key must stop at a known time.
+  Level: system.
+
+  Verify V-112 key-expiry:
+    Given a mailbox with one listed key whose end date is in the past.
+    When a sender sends a message that the key signed.
+    Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-113 [event]:
+  When a receiver takes a signed message whose key is not listed now, mqmail shall move the message into the folder dead.
+  Because a removed key must stop each of its messages, also the messages in the queue.
+  Level: system.
+
+  Verify V-113 revoke-queued:
+    Given a signed message in the folder new, and a box.conf with no key after the send.
+    When a receiver takes from the mailbox.
+    Expect no message for the receiver.
+    Expect the message in the folder dead.
+
+Requirement REQ-114 [unwanted]:
+  If the Date of a signed message is outside the date window of the mailbox, then mqmail shall refuse the message.
+  Because an old signed message can be a replay that the mailbox no longer remembers.
+  Level: system.
+
+  Verify V-114 date-window:
+    Given a mailbox with a date window of 86400 s (exact).
+    When a sender sends a signed message with a Date 86401 s (exact) before now.
+    Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-115 [event]:
+  When mqmail cleans a mailbox that requires signatures, mqmail shall remove each replay record older than two date windows.
+  Because the date window refuses those messages, and the records must not fill the disk.
+  Level: system.
+
+  Verify V-115 got-cleanup:
+    Given a replay record 172801 s (exact) old and a date window of 86400 s (exact).
+    When mqmail cleans the mailbox.
+    Expect no replay record.
+
+## Restarts
+
+Requirement REQ-120 [event]:
+  When a receiver returns a message, mqmail shall delay the next try of the message by its backoff.
+  Because a message that fails at once must not fail again at once.
+  Level: system.
+
+  Verify V-120 backoff:
+    Given a mailbox with a backoff of 1 s (exact) for the first try.
+    When a receiver returns a message and takes from the mailbox 0.5 s after.
+    Expect no message for the receiver.
+    Expect the message for a take 2 s (exact) after the return.
+
+Requirement REQ-121 [ubiquitous]:
+  mqmail shall make the backoff two times longer for each try, up to the backoff limit of the mailbox.
+  Because a message that fails many times must not use the dispatcher all the time.
+  Level: system.
+
+  Verify V-121 backoff-growth:
+    Given a mailbox with a backoff of 1 s (exact) and a backoff limit of 4 s (exact).
+    When a receiver returns a message 4 (exact) times.
+    Expect a backoff of 1 s to 1.25 s after the first return (source: design target).
+    Expect a backoff of 4 s to 5 s after the fourth return (source: design target).
+
+Requirement REQ-122 [state]:
+  While a mailbox has the order strict, mqmail shall give no message behind a message that waits for its backoff.
+  Because some queues must keep the order of sending also when a message fails.
+  Level: system.
+
+  Verify V-122 order-strict:
+    Given a mailbox with the order strict and two messages.
+    When a receiver returns the first message and takes from the mailbox during its backoff.
+    Expect no message for the receiver.
+
+Requirement REQ-123 [state]:
+  While a mailbox has the order skip, mqmail shall give the oldest message that does not wait for its backoff.
+  Because some queues must not stop for one message that fails.
+  Level: system.
+
+  Verify V-123 order-skip:
+    Given a mailbox with the order skip and two messages.
+    When a receiver returns the first message and takes from the mailbox during its backoff.
+    Expect the second message.
+
+Requirement REQ-124 [event]:
+  When a function fails for 3 different messages in 60 s, the dispatcher shall open the breaker of the function.
+  Because a function that fails for each message must stop, but one bad message must not stop it.
+  Level: system.
+
+  Verify V-124 breaker-open:
+    Given a function that fails for each message, and 3 (exact) messages.
+    When the dispatcher runs the function.
+    Expect an open breaker.
+    Expect a message in the mailbox "mqmail".
+    Expect no open breaker after 3 (exact) failures of one message.
+
+Requirement REQ-125 [event]:
+  When the cooldown of an open breaker ends, the dispatcher shall run one message of the function.
+  Because the function can work again, for example after a person changes its module.
+  Level: system.
+
+  Verify V-125 breaker-half-open:
+    Given an open breaker with a cooldown of 1 s (exact) and a function that works now.
+    When 2 s go by and the dispatcher runs.
+    Expect a closed breaker.
+    Expect a message in the mailbox "mqmail".
+
+Requirement REQ-126 [event]:
+  When the dispatcher opens the breaker of a function again, the dispatcher shall make its cooldown two times longer, up to 600 s.
+  Because a function that stays broken must not use the machine.
+  Level: system.
+
+  Verify V-126 breaker-growth:
+    Given a breaker that opened with a cooldown of 10 s (exact).
+    When the try after the cooldown fails.
+    Expect a cooldown of 20 s (exact).
+
+Requirement REQ-127 [event]:
+  When a person runs mqmail resume for a function, mqmail shall close the breaker of the function.
+  Because a person who changed the module of a function must not wait for the cooldown.
+  Level: system.
+
+  Verify V-127 resume:
+    Given an open breaker.
+    When a person runs mqmail resume with the address of the function.
+    Expect a closed breaker.
+
+## Floods
+
+Requirement REQ-130 [unwanted]:
+  If a refusal can change later, then mqmail shall give the exit code 5.
+  Because a sender must try again later for a full queue, and must not try again for a bad message.
+  Level: system.
+
+  Verify V-130 busy:
+    Given a mailbox with a message limit of 1 (exact) and one message in new.
+    When a sender sends one more message.
+    Expect the exit code 5 (exact) from the send.
+
+Requirement REQ-131 [unwanted]:
+  If the free space of the disk of a mailbox is less than its reserve, then mqmail shall refuse a new message.
+  Because the disk must keep space for the system and for the messages in the queue. The refusal can change later (REQ-130).
+  Level: system.
+
+  Verify V-131 disk-reserve:
+    Given a mailbox with a reserve of 100 % (exact).
+    When a sender sends one message.
+    Expect the exit code 5 (exact) from the send.
+
+Requirement REQ-132 [unwanted]:
+  If the messages in new are larger than the byte limit of the mailbox, then mqmail shall refuse a new message.
+  Because many small messages can fill the disk also under the message limit. The refusal can change later (REQ-130).
+  Level: system.
+
+  Verify V-132 byte-limit:
+    Given a mailbox with a byte limit of 1000 bytes (exact) and 900 bytes (exact) in new.
+    When a sender sends a message of 200 bytes (exact).
+    Expect the exit code 5 (exact) from the send.
+
+Requirement REQ-133 [unwanted]:
+  If a sender is over its quota for a mailbox, then mqmail shall refuse its message.
+  Because one sender must not fill a mailbox that other senders use. The refusal can change later (REQ-130).
+  Level: system.
+
+  Verify V-133 quota:
+    Given a mailbox with a quota of 10 (exact) messages per minute, and one signed sender.
+    When the sender sends 11 (exact) messages in 1 s.
+    Expect the exit code 5 (exact) from the eleventh send only.
+
+Requirement REQ-134 [unwanted]:
+  If the sender of a dead letter is on another host and the message has no good signature, then mqmail shall send no bounce.
+  Because a bounce to a false sender address sends unwanted messages to a third party.
+  Level: system.
+
+  Verify V-134 no-backscatter:
+    Given a received message from mq://far/x with no signature, and a mailbox that moves it into dead.
+    When mqmail moves the message into dead.
+    Expect no message in the outbox "out.far".
+
