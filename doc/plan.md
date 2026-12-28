@@ -87,6 +87,11 @@ transport. On two machines, A ("laptop") and B ("far"):
 
 ## 2. Small work
 
+- Done (2026-12-28): security testing per blueprint-security: a threat
+  model, libFuzzer targets, static analysis, valgrind, a hardened build,
+  SECURITY.md. Next: run `make fuzz FUZZ_TIME=3600` from time to time and
+  keep the corpus that grows (`build/fuzz/corpus-*`) as new seeds.
+
 - A take reads all of `new/` (about 2.5 ms for 10000 messages; V-021).
   A cache of names must not break REQ-020 (a returned message comes
   first); measure before a change.

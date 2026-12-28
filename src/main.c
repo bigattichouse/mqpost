@@ -116,7 +116,7 @@ static int read_all(FILE *f, char **out, size_t *len)
     if (b == NULL)
         return MQ_ERR;
     for (;;) {
-        size_t r;
+        size_t r, want;
         if (n == cap) {
             char *nb;
             if ((long)cap >= MAX_INPUT) {
@@ -131,14 +131,16 @@ static int read_all(FILE *f, char **out, size_t *len)
             b = nb;
             cap *= 2;
         }
-        r = fread(b + n, 1, cap - n, f);
+        want = cap - n;
+        r = fread(b + n, 1, want, f);
         n += r;
-        if (r == 0) {
+        if (r < want) {                 /* a short read: the end, or an error */
             if (ferror(f)) {
                 free(b);
                 return MQ_ERR;
             }
-            break;
+            if (feof(f))
+                break;
         }
     }
     *out = b;
@@ -157,7 +159,7 @@ static int cmd_send(int argc, char **argv)
     const char *addr = NULL;
 
     memset(&h, 0, sizeof h);
-    for (i = 0; i < argc; i++) {
+    for (i = 0; i < argc && argv[i] != NULL; i++) {
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (strcmp(a, "--ephemeral") == 0) {

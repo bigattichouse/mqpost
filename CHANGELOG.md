@@ -11,6 +11,21 @@ All important changes to mqmail are in this file. The format is
 - An outbox checks the signature of each signed message, at the send
   and when the courier takes it, with the `key =` lines of hosts.conf
   (REQ-140 to REQ-142). With no key, a signed message is refused.
+- Security testing (REQ-150 to REQ-152): libFuzzer targets with ASan
+  and UBSan for the message, envelope, address, signature, module, and
+  delivery parsers (`make fuzz`); the static analyzers of gcc and clang
+  (`make analyze`); valgrind (`make valgrind`); a hardened default build
+  (stack protector, FORTIFY_SOURCE, full RELRO, PIE). All are in
+  `make check`.
+- spec/threat-model.md (STRIDE) and SECURITY.md (safe use, a stolen
+  key, the dependencies).
+
+### Fixed
+
+- Static analysis: a qsort of a NULL array for an empty folder; a static
+  header struct that kept pointers to the stack of a caller; a dup2 of
+  -1 when /dev/null does not open; errno read after a call that does not
+  set it.
 
 ## [0.1.0] - 2026-12-28
 

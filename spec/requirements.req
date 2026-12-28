@@ -958,3 +958,40 @@ Requirement REQ-142 [event]:
     Expect no call of the transport.
     Expect the message in the folder dead of the outbox.
 
+## Security testing
+
+Requirement REQ-150 [ubiquitous]:
+  mqmail shall pass a coverage fuzzer with sanitizers for each parser of input from another party.
+  Because a message, an envelope, a signature, a module, and an address come from parties that the owner does not control. The sanitizers are AddressSanitizer and UndefinedBehaviorSanitizer.
+  Level: system.
+
+  Verify V-150 coverage-fuzz:
+    Given a libFuzzer target for each parser of input from another party.
+    When each target runs for 60 s (exact) with the sanitizers.
+    Expect no report from the sanitizers.
+    Expect no crash.
+    Expect no leak.
+
+Requirement REQ-151 [ubiquitous]:
+  The source of mqmail shall give no finding of the static analyzers of gcc and clang.
+  Because a static analyzer finds errors of memory and of files that a test does not reach.
+  Level: system.
+
+  Verify V-151 static-analysis:
+    Given the source of mqmail, not the vendored code.
+    When gcc -fanalyzer and clang --analyze read each file.
+    Expect no warning, or a warning that the file marks as false with its reason.
+
+Requirement REQ-152 [ubiquitous]:
+  The default build of mqmail shall use the hardening options of the compiler and of the linker.
+  Because a stack protector, a check of buffer sizes, and a read-only relocation table stop some attacks on a memory error.
+  Level: system.
+
+  Verify V-152 hardened-build:
+    Given the default build of mqmail.
+    When a test reads the command mqmail.
+    Expect a stack protector in the command.
+    Expect FORTIFY_SOURCE in the command.
+    Expect full RELRO in the command.
+    Expect a position-independent executable.
+

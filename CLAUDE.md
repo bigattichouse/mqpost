@@ -11,6 +11,8 @@ arity, as in Erlang). Read these first, in order:
 3. `spec/risks.md` — the risks (restarts, stale messages, poison pills,
    memory safety, files, functions, other machines) and the requirement
    that tests each mitigation. Keep it current with each change.
+   `spec/threat-model.md` — STRIDE at each trust boundary; `SECURITY.md` —
+   safe use, a stolen key, the dependencies, the security tests.
 4. `spec/blueprint-prompt.md` and `spec/blueprint-specification.md` — how
    specs, tests, and code go together here.
 5. `include/mqmail.h` — the draft C API.
@@ -24,6 +26,9 @@ arity, as in Erlang). Read these first, in order:
 - C99 and POSIX.1-2008 only (`-std=c99 -D_POSIX_C_SOURCE=200809L -Wall
   -Wextra -Werror`). inotify and kqueue only behind the watch interface,
   with the poll fallback (`-DMQ_POLL_ONLY`).
+- Security is a requirement: a change to a parser of input from another
+  party gets a fuzz target (tests/fuzz/) and a seed; `make check` must stay
+  clean, with no analyzer warning. Keep `spec/threat-model.md` current.
 - No dependencies for the core. Monocypher (one vendored C file) for
   signatures; a WASI runtime (`iwasm` from WAMR) only for the dispatcher.
 - Small steps: the mailbox core (send, take, finish, return) first, then
@@ -35,7 +40,10 @@ arity, as in Erlang). Read these first, in order:
 make          # mqmail and libmqmail.a
 make test     # the tests (TAP)
 make lint     # the spec: ears, ears-lint, ste-lint
-make check    # all of it: gcc, clang, sanitizers, poll-only, then lint
+make check    # all of it: gcc, clang, sanitizers, poll-only, valgrind,
+              # analyzers, fuzzers (10 s each), then lint
+make fuzz     # the libFuzzer targets, 60 s each (V-150)
+make analyze  # gcc -fanalyzer and clang --analyze (V-151)
 ```
 
 `make lint` needs an `ears` binary on the PATH, or `make lint EARS=/path/to/ears`.

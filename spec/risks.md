@@ -5,6 +5,8 @@ requirement that tests the mitigation (`requirements.req`). A risk with no
 requirement is accepted, and says why. Review this list with each change
 to the design.
 
+See also `spec/threat-model.md` (STRIDE at each trust boundary).
+
 ## Restarts and crashes
 
 | Risk | Effect | Mitigation | Requirement |
@@ -37,7 +39,8 @@ to the design.
 |---|---|---|---|
 | A long header line (a buffer overflow) | Memory corruption, code execution | Lines over 998 bytes are refused (RFC 5322's limit); bounded reads only | REQ-084, REQ-086 |
 | Many headers | Much memory | 32 header lines at most | REQ-085 |
-| Malformed messages in general | A crash, undefined behavior | The parser is fuzzed under ASan and UBSan in the tests | REQ-086 |
+| Malformed messages in general | A crash, undefined behavior | The parser is fuzzed under ASan and UBSan in the tests; libFuzzer targets for each parser of outside input; static analysis | REQ-086, REQ-150, REQ-151 |
+| A memory error that an attacker can use | Code execution | Stack protector, FORTIFY_SOURCE, full RELRO, PIE | REQ-152 |
 | A line break in a header value (header injection) | A false `From:` or `Type:` | Values with CR or LF are refused at the API | REQ-087 |
 | An unknown header | Behavior that nobody checked | A closed header set | REQ-014 |
 | An argument count that does not match | A function reads past its arguments | The arity in the address is checked against `Args:` | REQ-041 |

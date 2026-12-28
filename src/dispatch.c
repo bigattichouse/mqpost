@@ -305,6 +305,8 @@ static int run_module(const char *runtime, const char *root, const fn_entry *f,
         static char *const empty_env[] = { NULL };
         int devnull = open("/dev/null", O_RDWR);
         long fd, maxfd = sysconf(_SC_OPEN_MAX);
+        if (devnull < 0)
+            _exit(126);
         setpgid(0, 0);
         dup2(devnull, 0);
         dup2(pipefd[1], 1);

@@ -1,0 +1,9 @@
+mqmail-envelope 1 151 114
+Date: Mon, 28 Dec 2026 16:51:41 +0000
+Message-ID: <01c0363f5f7fa740189a29128405c04d.R34XT0R@mqmail>
+To: mq://local/box
+From: mq://far/x
+Type: t
+
+hello
+ed25519:3a21fc25c93e918f:29ZKIGDblvJ6Y0dMcNG+qwqRZhSz0HnuV/vaYfpCQhByE8F/wKsY1P+9DDbTcpNW7Mbn4LaCQFIQo4vbBcMkBw==

@@ -986,12 +986,13 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
         h = &none;
     if (box->signatures)
         return MQ_EREFUSED;             /* REQ-061: mq_send can not sign */
+    mq_headers out_h;
+    char out_from[1100], out_reply[1100];
     if (box->outbox) {
-        static mq_headers out_h;
-        static char from[1100], reply[1100];
+        char *from = out_from, *reply = out_reply;
         out_h = *h;
-        out_h.from = with_host_name(box->root, h->from, from, sizeof from);
-        out_h.reply_to = with_host_name(box->root, h->reply_to, reply, sizeof reply);
+        out_h.from = with_host_name(box->root, h->from, from, sizeof out_from);
+        out_h.reply_to = with_host_name(box->root, h->reply_to, reply, sizeof out_reply);
         h = &out_h;
     }
     hv[0].name = "From";        hv[0].value = h->from;
@@ -1115,9 +1116,12 @@ static int read_sig(mq_box *b, const char *msg, size_t len, char **sig, size_t *
     if (sig_folder(b) != MQ_OK)
         return MQ_ERR;
     mq__id_name(msg, len, name);
-    if (read_at(b->sig_fd, name, sig, slen) != MQ_OK)
-        return errno == ENOENT ? MQ_EMPTY : MQ_ERR;
-    return MQ_OK;
+    {
+        struct stat st;
+        if (fstatat(b->sig_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+            return errno == ENOENT ? MQ_EMPTY : MQ_ERR;
+    }
+    return read_at(b->sig_fd, name, sig, slen) == MQ_OK ? MQ_OK : MQ_ERR;
 }
 
 /* 1 when msg has a signature file with a good signature by a key of now. */
@@ -2185,7 +2189,8 @@ int mq_list(mq_box *box, int (*fn)(void *ctx, const char *folder, const char *pa
         c.n = c.cap = 0;
         if (each_entry(box->fd[folders[f]], names_fn, &c) != MQ_OK)
             return MQ_ERR;
-        qsort(c.names, c.n, sizeof *c.names, cmp_name);
+        if (c.n > 0)            /* qsort of a NULL array is undefined, also for 0 */
+            qsort(c.names, c.n, sizeof *c.names, cmp_name);
         for (i = 0; i < c.n; i++) {
             char path[MQ_PATH_MAX + MQ_NAME_MAX + 8];
             snprintf(path, sizeof path, "%s/%s/%s", box->path, label[f], c.names[i]);
