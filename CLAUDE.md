@@ -1,6 +1,6 @@
-# mqbox — notes for a coding session
+# mqmail — notes for a coding session
 
-mqbox is a small, single-purpose tool: mailboxes and message queues for
+mqmail is a small, single-purpose tool: mailboxes and message queues for
 functions, in POSIX C, with WebAssembly functions addressed by URI (with
 arity, as in Erlang). Read these first, in order:
 
@@ -13,7 +13,7 @@ arity, as in Erlang). Read these first, in order:
    that tests each mitigation. Keep it current with each change.
 4. `spec/blueprint-prompt.md` and `spec/blueprint-specification.md` — how
    specs, tests, and code go together here.
-5. `include/mqbox.h` — the draft C API.
+5. `include/mqmail.h` — the draft C API.
 
 ## How to work
 
@@ -32,7 +32,7 @@ arity, as in Erlang). Read these first, in order:
 ## Commands
 
 ```
-make          # mqbox and libmqbox.a
+make          # mqmail and libmqmail.a
 make test     # the tests (TAP)
 make lint     # the spec: ears, ears-lint, ste-lint
 ```

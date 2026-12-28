@@ -1,4 +1,4 @@
-# mqbox — build, test, and check the spec.
+# mqmail — build, test, and check the spec.
 CC      ?= cc
 CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -pedantic -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -Iinclude
@@ -9,18 +9,18 @@ SPEC    := spec/requirements.req
 EARS    ?= ears
 
 .PHONY: all test lint clean
-all: build/mqbox build/libmqbox.a
+all: build/mqmail build/libmqmail.a
 
-build/%.o: src/%.c include/mqbox.h
+build/%.o: src/%.c include/mqmail.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/libmqbox.a: $(LIBOBJ)
+build/libmqmail.a: $(LIBOBJ)
 	@mkdir -p build
 	ar rcs $@ $^
 
-build/mqbox: src/main.c build/libmqbox.a
-	$(CC) $(CFLAGS) -o $@ src/main.c build/libmqbox.a
+build/mqmail: src/main.c build/libmqmail.a
+	$(CC) $(CFLAGS) -o $@ src/main.c build/libmqmail.a
 
 test: all
 	@for t in tests/*.sh; do [ -f "$$t" ] && sh "$$t"; done; true

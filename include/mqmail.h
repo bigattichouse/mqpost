@@ -1,11 +1,11 @@
-/* mqbox: mailboxes and message queues for functions (spec/design.md).
+/* mqmail: mailboxes and message queues for functions (spec/design.md).
  *
  * A draft of the C API: the declarations the requirements need. Each
  * function returns MQ_OK (0) or a negative MQ_E* code; the command maps
  * them to exit codes (spec/design.md, "The command and the library").
  */
-#ifndef MQBOX_H
-#define MQBOX_H
+#ifndef MQMAIL_H
+#define MQMAIL_H
 
 #include <stddef.h>
 
@@ -19,7 +19,7 @@ enum {
 
 /* Flags for mq_open and mq_send. */
 enum {
-    MQ_EPHEMERAL = 1 << 0    /* $TMPDIR/mqbox-UID/, not fsynced */
+    MQ_EPHEMERAL = 1 << 0    /* $TMPDIR/mqmail-UID/, not fsynced */
 };
 
 /* A parsed address: mq://HOST/MAILBOX or mq://HOST/SERVICE/FUNCTION/ARITY. */

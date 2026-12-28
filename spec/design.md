@@ -1,6 +1,6 @@
-# mqbox — design
+# mqmail — design
 
-The requirements are in `requirements.req`. This document says how mqbox
+The requirements are in `requirements.req`. This document says how mqmail
 meets them, and why. Decisions that are open are marked **Open**.
 
 ## The idea
@@ -22,14 +22,14 @@ and a crash loses nothing that was written.
 ## On disk
 
 ```
-ROOT/                                  $MQBOX_ROOT, else ~/.local/share/mqbox
+ROOT/                                  $MQMAIL_ROOT, else ~/.local/share/mqmail
   notes/                               a mailbox (mode 0700)
     box.conf                           optional: limits and policy (below)
     tmp/   new/   cur/   done/   dead/
   notes.add.2/                         the mailbox of the function notes/add/2
   functions/notes/add.wasm             the module of that function
   data/notes/                          the data folder of the service notes
-$TMPDIR/mqbox-UID/                     the root of the ephemeral mailboxes
+$TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
 ```
 
 - **Send:** write `tmp/NAME`, `fsync` it (durable mailboxes), `rename` into
@@ -39,7 +39,7 @@ $TMPDIR/mqbox-UID/                     the root of the ephemeral mailboxes
   for one file: `rename` succeeds for one of them only, and the other tries
   the next file (REQ-021).
 - **Finish:** `rename` from `cur/` into `done/` (REQ-022). `done/` is the
-  log; a cleaner (`mqbox clean --older-than`) removes old entries.
+  log; a cleaner (`mqmail clean --older-than`) removes old entries.
 - **Return:** `rename` from `cur/` back into `new/` with the try count one
   higher (REQ-024); over the try limit, into `dead/` (REQ-025).
 
@@ -50,12 +50,12 @@ $TMPDIR/mqbox-UID/                     the root of the ephemeral mailboxes
 microsecond still sort and stay unique (REQ-011). The try count is in the
 name, so a return is one rename and the file never changes after it is in
 `new/`. (Maildir puts flags after `:2,`; a colon is not portable to every
-filesystem, so mqbox uses `,T=`.)
+filesystem, so mqmail uses `,T=`.)
 
 ### Durable and ephemeral
 
 A durable mailbox lives under ROOT and is fsynced. An ephemeral mailbox
-(`--ephemeral`, `MQ_EPHEMERAL`) lives under `$TMPDIR/mqbox-UID/` (mode
+(`--ephemeral`, `MQ_EPHEMERAL`) lives under `$TMPDIR/mqmail-UID/` (mode
 0700, owned by the user, checked on each open), is not fsynced, and goes
 away when the system clears its temporary directory (REQ-003). The same
 name can't be both: the first create decides, and `box.conf` records it.
@@ -68,7 +68,7 @@ Like mail (RFC 5322 style), with a closed header set (REQ-014):
 From: mq://laptop/notes
 To: mq://local/notes/add/2
 Date: Sun, 27 Dec 2026 18:40:00 +0000
-Message-ID: <1798418400.000123.0001.4211.laptop@mqbox>
+Message-ID: <1798418400.000123.0001.4211.laptop@mqmail>
 In-Reply-To: <...>            (optional: a reply or a bounce)
 Reply-To: mq://laptop/notes   (optional: where the result goes)
 Expires: Sun, 27 Dec 2026 18:45:00 +0000   (optional)
@@ -85,19 +85,19 @@ match the arity of the address, REQ-041). Otherwise the body is free text,
 up to the size limit (REQ-013; default 64 KiB).
 
 **Bounces** (REQ-026): a message past its `Expires:` goes to `dead/`, and a
-message of `Type: mqbox.bounce` goes to the `Reply-To:` (else the `From:`)
+message of `Type: mqmail.bounce` goes to the `Reply-To:` (else the `From:`)
 mailbox with `In-Reply-To:` set. A message never vanishes without a word.
 
 ## Watching
 
-`mqbox watch BOX` and `mq_watch()` wake on a new file in `new/`: inotify
+`mqmail watch BOX` and `mq_watch()` wake on a new file in `new/`: inotify
 on Linux, kqueue on the BSDs and macOS, both behind one interface; with
 neither, a poll every 1 s (REQ-030, REQ-031). The build picks the backend;
 `-DMQ_POLL_ONLY` forces the poll for the portability test (REQ-071).
 
 ## Functions and the dispatcher
 
-`mqboxd` (or `mqbox dispatch`) watches the mailbox of each function in
+`mqmaild` (or `mqmail dispatch`) watches the mailbox of each function in
 `functions/`, takes a message, and runs the module:
 
 - The module is a WASI command (`_start`): the arguments of the message are
@@ -116,12 +116,12 @@ neither, a poll every 1 s (REQ-030, REQ-031). The build picks the backend;
   to `-j N`).
 
 Supervision (as OTP): a function that fails three times in 60 s is
-paused, and a message goes to the `mqbox` mailbox. **Open:** restart
+paused, and a message goes to the `mqmail` mailbox. **Open:** restart
 strategies beyond that.
 
 ## Between machines
 
-Out of scope for the first version: mqbox works on one machine. A message
+Out of scope for the first version: mqmail works on one machine. A message
 to another HOST goes to the outbox mailbox `out.HOST`, and a courier (a
 separate program; rsync, scp, or a small sender over SSH) moves it and
 holds it until the other side is reachable, as UUCP and NNCP do. With
@@ -142,19 +142,19 @@ types=               # if set, the only Type: values accepted
 ## The command and the library
 
 ```
-mqbox send ADDRESS [--type T] [--reply-to A] [--expires SECS] [--ephemeral] < body
-mqbox take BOX            prints the path of the claimed message (nothing: empty)
-mqbox finish PATH | return PATH
-mqbox watch BOX           waits for a message, prints its path, exits
-mqbox count BOX | ls BOX | show PATH | header PATH NAME | body PATH
-mqbox dispatch [-j N]     runs the functions
-mqbox clean BOX --older-than SECS
+mqmail send ADDRESS [--type T] [--reply-to A] [--expires SECS] [--ephemeral] < body
+mqmail take BOX            prints the path of the claimed message (nothing: empty)
+mqmail finish PATH | return PATH
+mqmail watch BOX           waits for a message, prints its path, exits
+mqmail count BOX | ls BOX | show PATH | header PATH NAME | body PATH
+mqmail dispatch [-j N]     runs the functions
+mqmail clean BOX --older-than SECS
 ```
 
 Exit codes: 0 done, 1 error, 2 usage, 3 refused (size, headers, arity,
 address), 4 unsafe (a link, a wrong owner or mode).
 
-The C API is in `include/mqbox.h`; the command is a thin layer over it
+The C API is in `include/mqmail.h`; the command is a thin layer over it
 (REQ-070).
 
 ## Security
@@ -177,7 +177,7 @@ The C API is in `include/mqbox.h`; the command is a thin layer over it
 ## Build
 
 C99 with POSIX.1-2008 (`-std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra
--Werror`). `make` builds `mqbox` and `libmqbox.a`; `make test` runs
+-Werror`). `make` builds `mqmail` and `libmqmail.a`; `make test` runs
 tests/ (TAP); `make lint` checks the spec with the BluePrint linters.
 Example functions in `examples/` build to WASI with `zig cc -target
 wasm32-wasi` or clang with a WASI sysroot.

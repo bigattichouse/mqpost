@@ -1,4 +1,4 @@
-# mqbox
+# mqmail
 
 Mailboxes and message queues for functions, in POSIX C.
 
@@ -18,9 +18,9 @@ Mailboxes and message queues for functions, in POSIX C.
   restart.
 
 ```
-echo hello | mqbox send mq://local/notes
-m=$(mqbox take notes) && mqbox body "$m" && mqbox finish "$m"
-printf '2\n3\n' | mqbox send mq://local/math/add/2 --reply-to mq://local/me
+echo hello | mqmail send mq://local/notes
+m=$(mqmail take notes) && mqmail body "$m" && mqmail finish "$m"
+printf '2\n3\n' | mqmail send mq://local/math/add/2 --reply-to mq://local/me
 ```
 
 **Status:** the specification. Nothing is built yet: see `spec/`.
@@ -28,4 +28,4 @@ printf '2\n3\n' | mqbox send mq://local/math/add/2 --reply-to mq://local/me
 - `spec/requirements.req` — requirements and tests (BluePrint format)
 - `spec/design.md` — the design and its decisions
 - `spec/risks.md` — the risks and their mitigations
-- `include/mqbox.h` — the draft C API
+- `include/mqmail.h` — the draft C API

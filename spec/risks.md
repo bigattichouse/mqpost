@@ -1,6 +1,6 @@
-# mqbox — risks
+# mqmail — risks
 
-Each risk: what can go wrong, what it does, how mqbox stops it, and the
+Each risk: what can go wrong, what it does, how mqmail stops it, and the
 requirement that tests the mitigation (`requirements.req`). A risk with no
 requirement is accepted, and says why. Review this list with each change
 to the design.
@@ -24,7 +24,7 @@ to the design.
 | A message vanishes | The sender waits for ever | Every failure ends in `dead/` and a bounce; nothing is deleted without `done/` or `dead/` | REQ-025, REQ-026 |
 | A flood of messages | The disk fills | A message limit and a size limit per mailbox | REQ-013, REQ-089 |
 | The disk fills during a send | A part of a message | The part in `tmp/` is removed; the send fails | REQ-088 |
-| `done/` grows without end | The disk fills slowly | `mqbox clean --older-than`; **accepted** for now: the owner runs it (a cron line in the README) | — |
+| `done/` grows without end | The disk fills slowly | `mqmail clean --older-than`; **accepted** for now: the owner runs it (a cron line in the README) | — |
 
 ## Parsing and memory safety
 
@@ -44,7 +44,7 @@ to the design.
 | A path in an address (`..`, `/`, `%2F`) | A write outside the root | Strict address parsing | REQ-042 |
 | A symbolic link in a mailbox | Messages go where an attacker chose | Links are refused | REQ-060 |
 | A link swapped in between a check and an open (TOCTOU) | The same | `openat` relative to the mailbox folder, `O_NOFOLLOW` | REQ-091 |
-| Another user makes `$TMPDIR/mqbox-UID` first | Ephemeral messages readable or redirected by that user | Owner and mode checked; refused otherwise | REQ-092 |
+| Another user makes `$TMPDIR/mqmail-UID` first | Ephemeral messages readable or redirected by that user | Owner and mode checked; refused otherwise | REQ-092 |
 | Other users read the mailboxes | Private messages leak | Folders 0700, files 0600 | REQ-002 |
 | A network file system (NFS) | `rename` is not atomic, names collide | **Accepted:** local file systems only; documented in the README | — |
 
@@ -55,7 +55,7 @@ to the design.
 | A function loops for ever | The dispatcher hangs | A time limit; the message returns | REQ-053, REQ-054 |
 | A function asks for much memory | The machine runs out | A memory limit per function | REQ-093 |
 | A function reads other data | Data of another service leaks | One data folder per service, no sockets, no environment | REQ-052 |
-| A function fails three times in a short time | A loop of failures | The function pauses, a message to the `mqbox` mailbox | design.md, Supervision |
+| A function fails three times in a short time | A loop of failures | The function pauses, a message to the `mqmail` mailbox | design.md, Supervision |
 | A bug in the WASI runtime | Escape from the sandbox | **Accepted, with care:** a maintained runtime (WAMR), one process per message, the runtime's own limits; update it | — |
 
 ## Messages from other machines
