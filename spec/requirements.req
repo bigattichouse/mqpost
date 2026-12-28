@@ -542,3 +542,24 @@ Requirement REQ-095 [ubiquitous]:
     Given one message in the folder cur that a receiver took 1 s (exact) before.
     When a second receiver takes from the mailbox.
     Expect no message for the second receiver.
+
+Requirement REQ-096 [unwanted]:
+  If an address names the folder functions or the folder data of the root, then mqmail shall refuse the address.
+  Because a mailbox in those folders can mix messages with the modules or the data of the functions.
+  Level: system.
+
+  Verify V-096 reserved-names:
+    Given the addresses mq://local/functions and mq://local/data.
+    When a sender sends one message to each address.
+    Expect the exit code 3 (exact) from each send.
+    Expect no folder new in the folder functions or in the folder data.
+
+Requirement REQ-097 [event]:
+  When a sender sends to a mailbox by a name in the form SERVICE.FUNCTION.ARITY, mqmail shall check the arity of the message.
+  Because the name of the mailbox of a function must not skip the arity check.
+  Level: system.
+
+  Verify V-097 arity-by-name:
+    Given the mailbox name notes.add.2.
+    When a sender sends a message with three arguments to the mailbox by that name.
+    Expect the exit code 3 (exact) from the send.

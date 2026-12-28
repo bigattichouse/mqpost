@@ -5,6 +5,8 @@
  * stand-in modules are text, so their mailboxes have memory_limit=0. */
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <time.h>
 #include "tap.h"
 #include "mqmail.h"
@@ -101,6 +103,63 @@ static double now_s(void)
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+/* The dispatcher as a daemon: it runs a message that comes after its
+ * start, and ends on SIGTERM. -j 2 runs two functions at the same time. */
+static void daemon_mode(void)
+{
+    char body[4096], path[4096];
+    mq_box *a, *s1, *s2;
+    double t0, took;
+    pid_t pid;
+    int status, i, got = 0;
+
+    module("svc", "add", "add\n");
+    a = function_box("mq://local/svc/add/2", NOLIMIT);
+    pid = fork();
+    if (pid == 0)
+        _exit(mq_dispatch(root, runtime, 2, 0) == MQ_OK ? 0 : 1);
+    call(a, "20\n22\n", "mq://local/daemonout", NULL, 0);
+    for (i = 0; i < 100 && !got; i++) {
+        struct timespec ts = { 0, 50000000L };
+        nanosleep(&ts, NULL);
+        got = reply_body("daemonout", body, sizeof body, path, sizeof path) && strcmp(body, "42\n") == 0;
+    }
+    ok(got, "dispatch: a running dispatcher runs a message that comes after its start");
+    kill(pid, SIGTERM);
+    for (i = 0; i < 100 && waitpid(pid, &status, WNOHANG) == 0; i++) {
+        struct timespec ts = { 0, 50000000L };
+        nanosleep(&ts, NULL);
+    }
+    if (i == 100) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+    }
+    ok(i < 100 && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+       "dispatch: SIGTERM ends the dispatcher in 5 s or less, with exit 0");
+    mq_close(a);
+
+    /* Two functions that each run for their time limit of 1 s. */
+    module("p1", "loop", "loop\n");
+    module("p2", "loop", "loop\n");
+    s1 = function_box("mq://local/p1/loop/0", NOLIMIT "time_limit=1\ntry_limit=0\n");
+    s2 = function_box("mq://local/p2/loop/0", NOLIMIT "time_limit=1\ntry_limit=0\n");
+    call(s1, "", NULL, NULL, 0);
+    call(s2, "", NULL, NULL, 0);
+    t0 = now_s();
+    mq_dispatch(root, runtime, 2, 1);
+    took = now_s() - t0;
+    ok(took < 1.8 && count_in(root, "p1.loop.0", "dead") == 1 && count_in(root, "p2.loop.0", "dead") == 1,
+       "dispatch: -j 2 runs two functions at the same time (%.2f s for two runs of 1 s)", took);
+    call(s1, "", NULL, NULL, 0);
+    call(s2, "", NULL, NULL, 0);
+    t0 = now_s();
+    mq_dispatch(root, runtime, 1, 1);
+    took = now_s() - t0;
+    ok(took >= 2.0, "dispatch: -j 1 runs one function at a time (%.2f s)", took);
+    mq_close(s1);
+    mq_close(s2);
 }
 
 static void real_runtime(void)
@@ -282,9 +341,12 @@ int main(void)
            "supervision: each failure counts a try");
     }
     mq_close(b);
+    snprintf(path, sizeof path, "%s/functions/bad/fail.wasm", root);
+    unlink(path);                       /* not a function for the next tests */
 
     ok(mq_dispatch(root, "/no/such/runtime", 1, 1) == MQ_ERR, "dispatch: a missing runtime is an error");
 
+    daemon_mode();
     real_runtime();
 
     remove_tree(root);

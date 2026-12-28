@@ -70,6 +70,7 @@ typedef struct {
     char box[128];
     pid_t worker;       /* 0: none */
     int paused;
+    mq_box *handle;     /* the parent's handle, to look for messages */
 } fn_entry;
 
 /* Find the runtime on the PATH once, so the child can run it with no
@@ -545,19 +546,18 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
         if (stopping)
             break;
 
-        /* Start a worker for each function with a message in new/. */
+        /* Start a worker for each function with a message in new/. The
+         * parent opens each mailbox one time: an open reads the folders. */
         n = scan(root, fns, n);
         for (i = 0; i < n; i++) {
-            mq_box *b;
-            size_t waiting;
             pid_t pid;
             if (fns[i].paused || fns[i].worker != 0)
                 continue;
-            if (mq_open(root, fns[i].box, 0, &b) != MQ_OK)
+            if (fns[i].handle == NULL && mq_open(root, fns[i].box, 0, &fns[i].handle) != MQ_OK) {
+                fns[i].handle = NULL;
                 continue;
-            waiting = mq__count_new(b);
-            mq_close(b);
-            if (waiting == 0)
+            }
+            if (mq__count_new(fns[i].handle) == 0)
                 continue;
             pending = 1;
             if (running >= jobs)
@@ -579,10 +579,12 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
     for (i = 0; i < n; i++)
         if (fns[i].worker != 0)
             kill(fns[i].worker, SIGTERM);
-    for (i = 0; i < n; i++)
+    for (i = 0; i < n; i++) {
         if (fns[i].worker != 0)
             while (waitpid(fns[i].worker, NULL, 0) < 0 && errno == EINTR)
                 ;
+        mq_close(fns[i].handle);
+    }
     free(fns);
     return MQ_OK;
 }

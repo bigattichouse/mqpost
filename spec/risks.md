@@ -45,6 +45,8 @@ to the design.
 | Risk | Effect | Mitigation | Requirement |
 |---|---|---|---|
 | A path in an address (`..`, `/`, `%2F`) | A write outside the root | Strict address parsing | REQ-042 |
+| A mailbox named `functions` or `data` | Messages in the folder of the modules, or in the data folder of a service | The two names are refused | REQ-096 |
+| A send by the name `S.F.N` in place of the address | A function gets the wrong number of arguments | The arity comes from the name too | REQ-097 |
 | A symbolic link in a mailbox | Messages go where an attacker chose | Links are refused | REQ-060 |
 | A link swapped in between a check and an open (TOCTOU) | The same | `openat` relative to the mailbox folder, `O_NOFOLLOW` | REQ-091 |
 | Another user makes `$TMPDIR/mqmail-UID` first | Ephemeral messages readable or redirected by that user | Owner and mode checked; refused otherwise | REQ-092 |

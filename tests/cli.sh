@@ -145,6 +145,16 @@ chmod 0644 "$ROOT/key"
 [ "$(code "$MQ" sign "$ROOT/key")" = 4 ]
 ok $? "command: sign refuses a secret key that others can read (exit code 4)"
 
+# V-096 reserved-names, V-097 arity-by-name, at the command
+mkdir -p "$ROOT/root/functions" "$ROOT/root/data"
+echo x > "$IN"
+[ "$(code "$MQ" send mq://local/functions)" = 3 ] && [ "$(code "$MQ" send mq://local/data)" = 3 ] &&
+    [ ! -e "$ROOT/root/functions/new" ] && [ ! -e "$ROOT/root/data/new" ]
+ok $? "V-096 reserved-names: exit code 3 for mq://local/functions and mq://local/data"
+printf '1\n2\n3\n' > "$IN"
+[ "$(code "$MQ" send --raw notes.add.2)" = 3 ] && [ "$(code "$MQ" send notes.add.2)" = 3 ]
+ok $? "V-097 arity-by-name: exit code 3 for three arguments to notes.add.2"
+
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
 if command -v strace > /dev/null 2>&1; then
     echo synced > "$IN"

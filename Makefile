@@ -10,7 +10,10 @@ LIBOBJ  := $(LIBSRC:src/%.c=build/%.o) $(VENDOR:vendor/monocypher/%.c=build/vend
 SPEC    := spec/requirements.req
 EARS    ?= ears
 
-.PHONY: all test lint clean wasm
+PREFIX  ?= /usr/local
+DESTDIR ?=
+
+.PHONY: all test lint clean wasm install uninstall
 all: build/mqmail build/libmqmail.a
 
 build/%.o: src/%.c include/mqmail.h
@@ -87,6 +90,18 @@ lint:
 	$(EARS) lint --strict $(SPEC)
 	python3 -I "$$(blueprint path ears-lint)" --strict $(SPEC)
 	python3 -I "$$(blueprint path ste-lint)" --blueprint-spec $(SPEC)
+
+install: all
+	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include
+	cp build/mqmail $(DESTDIR)$(PREFIX)/bin/mqmail
+	cp build/libmqmail.a $(DESTDIR)$(PREFIX)/lib/libmqmail.a
+	cp include/mqmail.h $(DESTDIR)$(PREFIX)/include/mqmail.h
+	chmod 0755 $(DESTDIR)$(PREFIX)/bin/mqmail
+	chmod 0644 $(DESTDIR)$(PREFIX)/lib/libmqmail.a $(DESTDIR)$(PREFIX)/include/mqmail.h
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/mqmail $(DESTDIR)$(PREFIX)/lib/libmqmail.a \
+	      $(DESTDIR)$(PREFIX)/include/mqmail.h
 
 clean:
 	rm -rf build

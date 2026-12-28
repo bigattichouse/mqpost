@@ -80,6 +80,11 @@ $TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
   a hash collision never drops a message). `mqmail clean` removes old
   index files with the old messages, so the duplicate check covers the
   time that `done/` keeps.
+- **Reserved names** (REQ-096): `functions` and `data` are folders of the
+  root, not mailboxes; `mq_open` refuses them.
+- **The arity by name** (REQ-097): a mailbox name SERVICE.FUNCTION.ARITY
+  (three parts, the last in digits) is the mailbox of a function, also
+  when it is opened by its name, so the arity check always applies.
 - **Tests that the machine limits:** V-088 uses `RLIMIT_FSIZE` (a short
   write, `EFBIG`) in place of a full file system; V-092 tests the mode, not
   another owner (that needs a second user).

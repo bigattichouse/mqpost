@@ -50,9 +50,17 @@ All important changes to mqmail are in this file. The format is
 - Monocypher 4.0.3 in vendor/monocypher, with its licence.
 - The fuzzer also tests the module rewriter of the memory limit.
 
+- REQ-096: the names functions and data are not mailboxes.
+- REQ-097: a mailbox name SERVICE.FUNCTION.ARITY has the arity check also
+  when a sender uses the name in place of the address.
+- `make install` and `make uninstall` (PREFIX, DESTDIR).
+- Tests for types=, for the dispatcher as a daemon (SIGTERM), and for -j.
+
 ### Changed
 
 - REQ-023: a take gives a message in cur only after its lease ends, so
   that a second receiver does not take a message that a live receiver
   handles.
 - `make CFLAGS=...` keeps the required flags of REQ-071.
+- The dispatcher opens each mailbox of a function one time, not each
+  0.5 s.

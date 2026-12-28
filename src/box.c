@@ -322,6 +322,27 @@ static void count_fn(void *ctx, const char *name)
     ++*(size_t *)ctx;
 }
 
+/* The arity of a mailbox name SERVICE.FUNCTION.ARITY, else -1 (REQ-097):
+ * three parts, and the last is 0 to 255 in digits, as in an address. */
+static int name_arity(const char *name)
+{
+    const char *d1 = strchr(name, '.'), *d2, *a;
+    int arity = 0;
+
+    if (d1 == NULL || d1 == name || (d2 = strchr(d1 + 1, '.')) == NULL || d2 == d1 + 1 ||
+        strchr(d2 + 1, '.') != NULL)
+        return -1;
+    a = d2 + 1;
+    if (*a == '\0' || strlen(a) > 3 || (a[0] == '0' && a[1] != '\0'))
+        return -1;
+    for (; *a; a++) {
+        if (*a < '0' || *a > '9')
+            return -1;
+        arity = arity * 10 + (*a - '0');
+    }
+    return arity > 255 ? -1 : arity;
+}
+
 void mq_close(mq_box *box)
 {
     int i;
@@ -349,6 +370,9 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     *out = NULL;
     if (name == NULL || !mq__valid_part(name, strlen(name), sizeof ((mq_address *)0)->mailbox))
         return MQ_EREFUSED;
+    /* REQ-096: the folders of the modules and of the data of functions. */
+    if (strcmp(name, "functions") == 0 || strcmp(name, "data") == 0)
+        return MQ_EREFUSED;
     if (root == NULL) {
         rc = (flags & MQ_EPHEMERAL) ? ephemeral_root(rootbuf, sizeof rootbuf)
                                     : mq__durable_root(rootbuf, sizeof rootbuf);
@@ -366,7 +390,7 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
         b->fd[i] = -1;
     b->durable = !(flags & MQ_EPHEMERAL);
     b->flags = flags;
-    b->arity = -1;
+    b->arity = name_arity(name);
     snprintf(b->root, sizeof b->root, "%s", root);
     snprintf(b->name, sizeof b->name, "%s", name);
     b->size_limit = 65536;

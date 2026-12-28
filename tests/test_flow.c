@@ -85,6 +85,23 @@ static void test_arity(void)
 
     ok(mq_open_address(root, "mq://elsewhere/notes", 0, &b) == MQ_ERR && errno == ENOTSUP,
        "mq_open_address: another machine is not supported yet");
+
+    /* V-097: the same mailbox by its name. */
+    b = open_box("notes.add.2");
+    ok(mq_send(b, NULL, "1\n2\n3\n", 6, NULL, 0) == MQ_EREFUSED &&
+       mq_deliver(b, "Args: 3\n\n1\n2\n3\n", 15, NULL, 0) == MQ_EREFUSED,
+       "V-097 arity-by-name: three arguments to notes.add.2 by its name are refused");
+    ok(mq_send(b, NULL, "4\n5\n", 4, NULL, 0) == MQ_OK, "V-097 arity-by-name: two arguments are accepted");
+    mq_close(b);
+    b = open_box("notes.v1.x");
+    ok(mq_send(b, NULL, "1\n2\n3\n", 6, NULL, 0) == MQ_OK,
+       "V-097 arity-by-name: a name whose last part is not a number is a plain mailbox");
+    mq_close(b);
+
+    /* V-096: reserved names. */
+    ok(mq_open(root, "functions", 0, &b) == MQ_EREFUSED && mq_open(root, "data", 0, &b) == MQ_EREFUSED &&
+       mq_open_address(root, "mq://local/data", 0, &b) == MQ_EREFUSED,
+       "V-096 reserved-names: the mailboxes functions and data are refused");
 }
 
 static void test_expiry(void)
@@ -228,6 +245,30 @@ static void test_duplicate(void)
     mq_close(b);
 }
 
+/* box.conf types=: the only Type values that the mailbox accepts. */
+static void test_types(void)
+{
+    mq_box *b;
+    mq_headers h;
+
+    make_box("typed", "types=notes.add,notes.del\ndurable=no\n");
+    b = open_box("typed");
+    memset(&h, 0, sizeof h);
+    h.type = "notes.add";
+    ok(mq_send(b, &h, "x\n", 2, NULL, 0) == MQ_OK, "types: a listed Type is accepted");
+    h.type = "notes.del";
+    ok(mq_send(b, &h, "x\n", 2, NULL, 0) == MQ_OK, "types: the last listed Type is accepted");
+    h.type = "notes.ad";
+    ok(mq_send(b, &h, "x\n", 2, NULL, 0) == MQ_EREFUSED, "types: a part of a listed Type is refused");
+    h.type = NULL;
+    ok(mq_send(b, &h, "x\n", 2, NULL, 0) == MQ_EREFUSED, "types: a message with no Type is refused");
+    ok(mq_deliver(b, "Type: other\n\nx\n", 15, NULL, 0) == MQ_EREFUSED &&
+       mq_deliver(b, "Type: notes.del\n\nx\n", 19, NULL, 0) == MQ_OK,
+       "types: mq_deliver checks the Type too");
+    ok(count_in(root, "typed", "new") == 3, "types: only the accepted messages are in new");
+    mq_close(b);
+}
+
 static void test_dates(void)
 {
     time_t t;
@@ -249,6 +290,7 @@ int main(void)
 {
     root = new_root();
     test_dates();
+    test_types();
     test_arity();
     test_expiry();
     test_max_age();
