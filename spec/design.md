@@ -250,6 +250,11 @@ keys listed in `box.conf` before it is in `new/`.
   `far = ssh -T -o BatchMode=yes mq@far.example mqmail receive`. A new
   transport (TLS, NNCP, a USB stick) is a new command, not a change to
   mqmail. The `time_limit` of the outbox stops a transport that hangs.
+- **The names of this machine:** `local = NAME...` in `hosts.conf` lists
+  the names that other hosts use for this one (besides `local`,
+  `localhost`, and the host name). A message that leaves gets the first
+  one in place of `local` in `From:` and `Reply-To:`, so the other host
+  can answer it, and does not refuse it as a From of itself (REQ-107).
 - **The exit code of the transport** decides (REQ-102 to REQ-104): 0
   finish; 3 or 4 dead letter (with a bounce, see REQ-134); any other
   code, also 5 (busy) and 255 (ssh could not connect), a return with

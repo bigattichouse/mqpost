@@ -83,8 +83,13 @@ static void test_arity(void)
        "V-041 arity-check: a whole message with no Args is refused");
     mq_close(b);
 
-    ok(mq_open_address(root, "mq://elsewhere/notes", 0, &b) == MQ_ERR && errno == ENOTSUP,
-       "mq_open_address: another machine is not supported yet");
+    rc = mq_open_address(root, "mq://elsewhere/notes", 0, &b);
+    ok(rc == MQ_OK && mq_send(b, NULL, "x\n", 2, NULL, 0) == MQ_OK && count_in(root, "out.elsewhere", "new") == 1,
+       "V-100 outbox: mq_open_address of another host opens its outbox");
+    if (rc == MQ_OK)
+        mq_close(b);
+    ok(mq_open_address(root, "mq://local/out/f/1", 0, &b) == MQ_EREFUSED,
+       "outbox: a function of the service out is refused (out.* are outboxes)");
 
     /* V-097: the same mailbox by its name. */
     b = open_box("notes.add.2");

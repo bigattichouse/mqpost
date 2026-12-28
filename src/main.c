@@ -28,7 +28,8 @@ static int usage(void)
         "       mqmail count BOX [--ephemeral]\n"
         "       mqmail show PATH | header PATH NAME | body PATH\n"
         "       mqmail dispatch [-j N] [--once] [--runtime PATH] | resume ADDRESS\n"
-        "       mqmail keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n");
+        "       mqmail keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n"
+        "       mqmail courier [HOST] [--once] | receive [--peer NAME] < message\n");
     return 2;
 }
 
@@ -400,6 +401,44 @@ static int cmd_dispatch(int argc, char **argv)
     return exit_code(mq_dispatch(NULL, runtime, jobs, once), "dispatch");
 }
 
+static int cmd_courier(int argc, char **argv)
+{
+    const char *host = NULL;
+    int i, once = 0;
+
+    for (i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "--once") == 0)
+            once = 1;
+        else if (argv[i][0] == '-' || host != NULL)
+            return usage();
+        else
+            host = argv[i];
+    }
+    return exit_code(mq_courier(NULL, host, once), "courier");
+}
+
+/* The other side of a transport: one whole message on stdin. A forced
+ * command in authorized_keys runs it: restrict,command="mqmail receive
+ * --peer NAME" (spec/design.md, "Courier as built"). */
+static int cmd_receive(int argc, char **argv)
+{
+    const char *peer = NULL;
+    char id[1024];
+    char *msg;
+    size_t len;
+    int rc;
+
+    if (argc == 2 && strcmp(argv[0], "--peer") == 0)
+        peer = argv[1];
+    else if (argc != 0)
+        return usage();
+    if ((rc = read_all(stdin, &msg, &len)) != MQ_OK)
+        return exit_code(rc, "the input");
+    rc = mq_receive(NULL, msg, len, peer, id, sizeof id);
+    free(msg);
+    return exit_code(rc, "receive");
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd;
@@ -413,6 +452,10 @@ int main(int argc, char **argv)
         return cmd_send(argc, argv);
     if (strcmp(cmd, "dispatch") == 0)
         return cmd_dispatch(argc, argv);
+    if (strcmp(cmd, "courier") == 0)
+        return cmd_courier(argc, argv);
+    if (strcmp(cmd, "receive") == 0)
+        return cmd_receive(argc, argv);
     if (strcmp(cmd, "resume") == 0) {
         int rc;
         if (argc != 1)

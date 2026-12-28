@@ -87,5 +87,6 @@ long mq__time_limit(const mq_box *box);
 long mq__memory_limit(const mq_box *box);
 long mq__cooldown(const mq_box *box);
 int mq__order_skip(const mq_box *box);
+int mq__dead(mq_box *box, const char *path, const char *reason);   /* for the courier */
 
 #endif

@@ -68,6 +68,12 @@ All important changes to mqmail are in this file. The format is
 - A backoff for each return, and order=strict or order=skip.
 - The breaker of a function, and `mqmail resume`. A systemd unit in doc/.
 
+- Between machines: the outbox out.HOST, `mqmail courier` with the
+  transports of hosts.conf, and `mqmail receive` for the other side (no
+  relay, no From of this host). `local =` in hosts.conf names this host.
+- Quotas for each sender (key id or peer), and no backscatter: no bounce
+  to another host for a message with no good signature.
+
 ### Changed
 
 - V-089: the message limit gives the exit code 5, not 3.

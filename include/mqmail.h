@@ -94,6 +94,15 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once);
  * not open. */
 int mq_resume(const char *root, const char *uri);
 
+/* Between machines (spec/design.md, "Courier as built"). mq_receive
+ * delivers one whole message from a transport to the mailbox of its To
+ * header (REQ-105 to REQ-107); peer names the other side for its quota.
+ * mq_courier moves the messages of each outbox (host NULL: all) with the
+ * transports of ROOT/hosts.conf (REQ-101 to REQ-104). */
+int mq_receive(const char *root, const void *msg, size_t len, const char *peer,
+               char *id, size_t idlen);
+int mq_courier(const char *root, const char *host, int once);
+
 /* Signatures (REQ-061, REQ-110). Keys are "ALG:BASE64" ("ed25519:..."):
  * a secret key holds the seed; each buffer at least 64 bytes. mq_sign
  * signs a whole message: it adds Date and Message-ID when they are

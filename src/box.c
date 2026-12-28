@@ -31,6 +31,9 @@ struct mq_box {
     char name[128];
     int flags;
     int arity;                /* -1: not the mailbox of a function */
+    int outbox;               /* the name is out.HOST (REQ-100) */
+    long quota;               /* messages per minute for each sender (REQ-133) */
+    int quota_fd;             /* quota/: one token bucket for each sender */
     int durable;
     long size_limit;
     long try_limit;
@@ -245,6 +248,7 @@ static int read_conf(mq_box *b)
         NUMBER("max_age", max_age)
         NUMBER("time_limit", time_limit)
         NUMBER("cooldown", cooldown)
+        NUMBER("quota", quota)
         NUMBER("memory_limit", memory_limit)
 #undef NUMBER
         if (strcmp(line, "durable") == 0) {
@@ -349,6 +353,8 @@ static int name_arity(const char *name)
     const char *d1 = strchr(name, '.'), *d2, *a;
     int arity = 0;
 
+    if (strncmp(name, "out.", 4) == 0)
+        return -1;                      /* an outbox, not a function */
     if (d1 == NULL || d1 == name || (d2 = strchr(d1 + 1, '.')) == NULL || d2 == d1 + 1 ||
         strchr(d2 + 1, '.') != NULL)
         return -1;
@@ -376,8 +382,12 @@ void mq_close(mq_box *box)
         close(box->dirfd);
     if (box->got_fd >= 0)
         close(box->got_fd);
+    if (box->quota_fd >= 0)
+        close(box->quota_fd);
     free(box);
 }
+
+static int resolve_root(const char *root, int flags, char *buf, size_t len, const char **out);
 
 int mq_open(const char *root, const char *name, int flags, mq_box **out)
 {
@@ -393,24 +403,21 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     /* REQ-096: the folders of the modules and of the data of functions. */
     if (strcmp(name, "functions") == 0 || strcmp(name, "data") == 0)
         return MQ_EREFUSED;
-    if (root == NULL) {
-        rc = (flags & MQ_EPHEMERAL) ? ephemeral_root(rootbuf, sizeof rootbuf)
-                                    : mq__durable_root(rootbuf, sizeof rootbuf);
-        if (rc != MQ_OK)
-            return rc;
-        root = rootbuf;
-    }
+    if ((rc = resolve_root(root, flags, rootbuf, sizeof rootbuf, &root)) != MQ_OK)
+        return rc;
 
     b = calloc(1, sizeof *b);
     if (b == NULL)
         return MQ_ERR;
     b->dirfd = -1;
     b->got_fd = -1;
+    b->quota_fd = -1;
     for (i = 0; i < F_COUNT; i++)
         b->fd[i] = -1;
     b->durable = !(flags & MQ_EPHEMERAL);
     b->flags = flags;
     b->arity = name_arity(name);
+    b->outbox = strncmp(name, "out.", 4) == 0;
     snprintf(b->root, sizeof b->root, "%s", root);
     snprintf(b->name, sizeof b->name, "%s", name);
     b->size_limit = 65536;
@@ -457,7 +464,11 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     if (made) {
         int fd = openat(b->dirfd, "box.conf", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
         if (fd >= 0) {
-            const char *line = b->durable ? "durable=yes\n" : "durable=no\n";
+            /* An outbox waits for a host that can be off for days. */
+            const char *line = b->outbox
+                ? (b->durable ? "durable=yes\ntry_limit=100000\nmax_age=432000\nbackoff_limit=600\ntime_limit=60\n"
+                              : "durable=no\ntry_limit=100000\nmax_age=432000\nbackoff_limit=600\ntime_limit=60\n")
+                : (b->durable ? "durable=yes\n" : "durable=no\n");
             ssize_t w = write(fd, line, strlen(line));
             close(fd);
             if (w < 0) {
@@ -469,6 +480,8 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     if ((rc = read_conf(b)) != MQ_OK)
         goto fail;
     if (b->signatures && (rc = open_dir(b->dirfd, "got", &b->got_fd)) != MQ_OK)
+        goto fail;
+    if (b->quota > 0 && (rc = open_dir(b->dirfd, "quota", &b->quota_fd)) != MQ_OK)
         goto fail;
 
     /* REQ-081: a send that a crash stopped leaves a file in tmp. */
@@ -492,37 +505,132 @@ fail:
     return rc;
 }
 
-/* An address of this machine: the host "local", "localhost", or the host
- * name. Other machines need a courier (spec/design.md, "Between
- * machines"), which is not built. */
-static int is_local(const char *host)
+/* The names of this machine: "local", "localhost", the host name, and
+ * the names of the line "local = NAME..." of ROOT/hosts.conf (the names
+ * that other hosts use for it; the first one goes into From headers that
+ * leave the machine). */
+static int conf_local_names(const char *root, char *out, size_t len)
 {
-    char h[256];
+    char path[MQ_PATH_MAX + 16], line[1024];
+    FILE *f;
+
+    out[0] = '\0';
+    if (root == NULL || (size_t)snprintf(path, sizeof path, "%s/hosts.conf", root) >= sizeof path ||
+        (f = fopen(path, "r")) == NULL)
+        return 0;
+    while (fgets(line, sizeof line, f) != NULL) {
+        char *p = line, *eq, *hash;
+        if ((hash = strchr(p, '#')) != NULL)
+            *hash = '\0';
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (strncmp(p, "local", 5) != 0)
+            continue;
+        eq = p + 5;
+        while (*eq == ' ' || *eq == '\t')
+            eq++;
+        if (*eq != '=')
+            continue;
+        snprintf(out, len, "%s", eq + 1);
+        break;
+    }
+    fclose(f);
+    return out[0] != '\0';
+}
+
+static int is_local(const char *root, const char *host)
+{
+    char h[256], names[1024], *p;
 
     if (strcmp(host, "local") == 0 || strcmp(host, "localhost") == 0)
         return 1;
-    if (gethostname(h, sizeof h) != 0)
+    if (gethostname(h, sizeof h) == 0) {
+        h[sizeof h - 1] = '\0';
+        if (strcmp(host, h) == 0)
+            return 1;
+    }
+    if (!conf_local_names(root, names, sizeof names))
         return 0;
-    h[sizeof h - 1] = '\0';
-    return strcmp(host, h) == 0;
+    for (p = strtok(names, " \t\r\n"); p != NULL; p = strtok(NULL, " \t\r\n"))
+        if (strcmp(p, host) == 0)
+            return 1;
+    return 0;
+}
+
+/* The name of this machine for other hosts. */
+static int self_name(const char *root, char *out, size_t len)
+{
+    char names[1024], *p;
+
+    if (conf_local_names(root, names, sizeof names) &&
+        (p = strtok(names, " \t\r\n")) != NULL && mq__valid_part(p, strlen(p), 64)) {
+        snprintf(out, len, "%s", p);
+        return 0;
+    }
+    if (gethostname(out, len) != 0)
+        return -1;
+    out[len - 1] = '\0';
+    return 0;
+}
+
+/* The root for flags when root is NULL ($MQMAIL_ROOT or the ephemeral one). */
+static int resolve_root(const char *root, int flags, char *buf, size_t len, const char **out)
+{
+    int rc;
+
+    if (root != NULL) {
+        *out = root;
+        return MQ_OK;
+    }
+    rc = (flags & MQ_EPHEMERAL) ? ephemeral_root(buf, len) : mq__durable_root(buf, len);
+    *out = buf;
+    return rc;
 }
 
 int mq_open_address(const char *root, const char *uri, int flags, mq_box **out)
 {
+    char rootbuf[MQ_PATH_MAX];
     mq_address a;
     int rc;
 
     *out = NULL;
+    if ((rc = resolve_root(root, flags, rootbuf, sizeof rootbuf, &root)) != MQ_OK)
+        return rc;
     if (mq_parse_address(uri, &a) != MQ_OK)
         return MQ_EREFUSED;
-    if (!is_local(a.host)) {
-        errno = ENOTSUP;
-        return MQ_ERR;
+    if (a.arity >= 0 && strcmp(a.service, "out") == 0)
+        return MQ_EREFUSED;             /* out.* names are outboxes */
+    if (!is_local(root, a.host)) {
+        /* REQ-100: the outbox of that host; the To header keeps the address. */
+        char name[128];
+        if ((size_t)snprintf(name, sizeof name, "out.%s", a.host) >= sizeof name)
+            return MQ_EREFUSED;
+        if ((rc = mq_open(root, name, flags, out)) != MQ_OK)
+            return rc;
+        (*out)->arity = a.arity;
+        return MQ_OK;
     }
     if ((rc = mq_open(root, a.mailbox, flags, out)) != MQ_OK)
         return rc;
     (*out)->arity = a.arity;
     return MQ_OK;
+}
+
+/* For a message to another host: "mq://local/x" becomes "mq://HOSTNAME/x",
+ * so that the other host can answer (and does not refuse it, REQ-107). */
+static const char *with_host_name(const char *root, const char *addr, char *out, size_t len)
+{
+    mq_address a;
+    char h[256];
+    const char *rest;
+
+    if (addr == NULL || mq_parse_address(addr, &a) != MQ_OK || !is_local(root, a.host) ||
+        self_name(root, h, sizeof h) != 0)
+        return addr;
+    rest = strchr(addr + 5, '/');
+    if (rest == NULL || (size_t)snprintf(out, len, "mq://%s%s", h, rest) >= len)
+        return addr;
+    return out;
 }
 
 /* The number of arguments in a body: one per line (REQ-041). */
@@ -605,6 +713,63 @@ static void bytes_fn(void *ctx, const char *name)
 
     if (fstatat(c->fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode))
         c->bytes += (long long)st.st_size;
+}
+
+/* REQ-133: one token from the bucket of sender; MQ_OK, or MQ_EBUSY when
+ * the sender used its quota. The bucket is quota/SENDER: "MS TOKENS" (in
+ * thousandths), changed under an fcntl lock. */
+static int quota_take(mq_box *b, const char *sender)
+{
+    char name[80], buf[64];
+    struct flock lk;
+    struct timespec now;
+    long long last = 0, tokens, cap = (long long)b->quota * 1000, ms;
+    size_t i;
+    ssize_t r;
+    int fd, rc = MQ_OK;
+
+    if (b->quota <= 0 || b->quota_fd < 0 || sender == NULL || sender[0] == '\0')
+        return MQ_OK;
+    for (i = 0; sender[i] && i < sizeof name - 2; i++) {
+        char c = sender[i];
+        name[i] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '-' || c == '_') ? c : '_';
+    }
+    name[i] = '\0';
+    fd = openat(b->quota_fd, name, O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return MQ_ERR;
+    memset(&lk, 0, sizeof lk);
+    lk.l_type = F_WRLCK;
+    lk.l_whence = SEEK_SET;
+    while (fcntl(fd, F_SETLKW, &lk) != 0) {
+        if (errno != EINTR) {
+            close(fd);
+            return MQ_ERR;
+        }
+    }
+    mq__clock(&now);
+    ms = (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    tokens = cap;
+    r = pread(fd, buf, sizeof buf - 1, 0);
+    if (r > 0) {
+        buf[r] = '\0';
+        if (sscanf(buf, "%lld %lld", &last, &tokens) != 2)
+            tokens = cap;
+        if (ms > last)
+            tokens += (ms - last) * b->quota / 60;      /* quota*1000 per 60000 ms */
+        if (tokens > cap)
+            tokens = cap;
+    }
+    if (tokens < 1000)
+        rc = MQ_EBUSY;
+    else
+        tokens -= 1000;
+    i = (size_t)snprintf(buf, sizeof buf, "%lld %lld\n", ms, tokens);
+    if (pwrite(fd, buf, i, 0) != (ssize_t)i || ftruncate(fd, (off_t)i) != 0)
+        rc = rc == MQ_OK ? MQ_ERR : rc;
+    close(fd);                          /* the lock goes with the descriptor */
+    return rc;
 }
 
 /* The limits that can change later (REQ-130): MQ_OK or MQ_EBUSY. */
@@ -746,6 +911,14 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
         h = &none;
     if (box->signatures)
         return MQ_EREFUSED;             /* REQ-061: mq_send can not sign */
+    if (box->outbox) {
+        static mq_headers out_h;
+        static char from[1100], reply[1100];
+        out_h = *h;
+        out_h.from = with_host_name(box->root, h->from, from, sizeof from);
+        out_h.reply_to = with_host_name(box->root, h->reply_to, reply, sizeof reply);
+        h = &out_h;
+    }
     hv[0].name = "From";        hv[0].value = h->from;
     hv[1].name = "To";          hv[1].value = h->to;
     hv[2].name = "In-Reply-To"; hv[2].value = h->in_reply_to;
@@ -806,9 +979,19 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
     return copy_id(base, id, idlen);
 }
 
+static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer,
+                      char *id, size_t idlen);
+
 int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
 {
-    char base[MQ_NAME_MAX], head[256], date[40], got_name[65] = "";
+    return deliver_as(box, msg, len, NULL, id, idlen);
+}
+
+/* A whole message, from peer (NULL: this machine). */
+static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer,
+                      char *id, size_t idlen)
+{
+    char base[MQ_NAME_MAX], head[256], date[40], got_name[65] = "", kid[17] = "";
     const mq_hdr *mid, *type;
     struct timespec ts;
     mq_msg m;
@@ -850,13 +1033,15 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
         struct timespec now;
         time_t dt;
         int fd;
-        if (id == NULL || dh == NULL || mq__verify(box->keys, msg, len, &m, NULL) != 0)
+        if (id == NULL || dh == NULL || mq__verify(box->keys, msg, len, &m, kid) != 0)
             return MQ_EREFUSED;
         /* REQ-114: the signed Date in the window, before or after now. */
         if (mq__parse_date(dh->value, dh->value_len, &dt) != 0 || mq__clock(&now) != 0 ||
             (long)dt < (long)now.tv_sec - box->date_window ||
             (long)dt > (long)now.tv_sec + box->date_window)
             return MQ_EREFUSED;
+        if ((rc = quota_take(box, kid)) != MQ_OK)
+            return rc;                  /* REQ-133: by the key id */
         mq__id_name(id->value, id->value_len, got_name);
         fd = openat(box->got_fd, got_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
         if (fd < 0)
@@ -870,6 +1055,8 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
         close(fd);
     }
 
+    if (!box->signatures && peer != NULL && (rc = quota_take(box, peer)) != MQ_OK)
+        return rc;                      /* REQ-133: by the peer */
     if ((rc = next_name(box, base, sizeof base)) != MQ_OK)
         goto unget;
     if (mq__clock(&ts) != 0) {
@@ -1182,6 +1369,16 @@ static void bounce(mq_box *box, const char *name, const char *reason)
     }
     memcpy(to, h->value, h->value_len);
     to[h->value_len] = '\0';
+    {
+        /* REQ-134: no bounce to another host for a message with no good
+         * signature: its sender address can be false (backscatter). */
+        mq_address ta;
+        if (mq_parse_address(to, &ta) != MQ_OK ||
+            (!is_local(box->root, ta.host) && (!box->signatures || mq__verify(box->keys, buf, len, &m, NULL) != 0))) {
+            free(buf);
+            return;
+        }
+    }
     h = mq__find(&m, "Message-ID");
     id[0] = '\0';
     if (h != NULL && h->value_len < sizeof id) {
@@ -1190,8 +1387,14 @@ static void bounce(mq_box *box, const char *name, const char *reason)
     }
     free(buf);
 
-    if (mq_open_address(box->root, to, box->flags, &dst) != MQ_OK)
+    /* Only the place (durable or ephemeral) carries over; MQ_EXISTING of
+     * the courier must not stop the bounce to a new mailbox. */
+    if (mq_open_address(box->root, to, box->flags & MQ_EPHEMERAL, &dst) != MQ_OK)
         return;
+    if (quota_take(dst, "mqmail.bounce") != MQ_OK) {
+        mq_close(dst);                  /* bounces count in the quota of the target */
+        return;
+    }
     snprintf(from, sizeof from, "mq://local/%s", box->name);
     memset(&bh, 0, sizeof bh);
     bh.from = from;
@@ -1587,4 +1790,56 @@ size_t mq__count_ready(mq_box *box)
     c.removed = 0;
     each_entry(box->fd[F_CUR], ended_fn, &c);
     return (size_t)c.removed;
+}
+
+/* For the courier: a taken message that the other host refused (REQ-103). */
+int mq__dead(mq_box *box, const char *path, const char *reason)
+{
+    const char *name = strrchr(path, '/');
+
+    name = name ? name + 1 : path;
+    if (*name == '\0' || *name == '.')
+        return MQ_EREFUSED;
+    return dead_letter(box, F_CUR, name, name, reason);
+}
+
+int mq_receive(const char *root, const void *msg, size_t len, const char *peer,
+               char *id, size_t idlen)
+{
+    char to[1024], from[1024], rootbuf[MQ_PATH_MAX];
+    const mq_hdr *h;
+    mq_address a;
+    mq_box *box;
+    mq_msg m;
+    int rc;
+
+    if ((rc = resolve_root(root, 0, rootbuf, sizeof rootbuf, &root)) != MQ_OK)
+        return rc;
+    if (mq__parse(msg, len, &m) != MQ_OK)
+        return MQ_EREFUSED;
+    /* REQ-105: the To header names the mailbox; REQ-106: of this host,
+     * and not an outbox (no relay). */
+    h = mq__find(&m, "To");
+    if (h == NULL || h->value_len >= sizeof to)
+        return MQ_EREFUSED;
+    memcpy(to, h->value, h->value_len);
+    to[h->value_len] = '\0';
+    if (mq_parse_address(to, &a) != MQ_OK || !is_local(root, a.host) || strncmp(a.mailbox, "out.", 4) == 0)
+        return MQ_EREFUSED;
+    /* REQ-107: a message from another host is not from this host. */
+    h = mq__find(&m, "From");
+    if (h != NULL) {
+        mq_address fa;
+        if (h->value_len >= sizeof from)
+            return MQ_EREFUSED;
+        memcpy(from, h->value, h->value_len);
+        from[h->value_len] = '\0';
+        if (mq_parse_address(from, &fa) != MQ_OK || is_local(root, fa.host))
+            return MQ_EREFUSED;
+    }
+    if ((rc = mq_open_address(root, to, 0, &box)) != MQ_OK)
+        return rc;
+    rc = deliver_as(box, msg, len, peer && *peer ? peer : "peer", id, idlen);
+    mq_close(box);
+    return rc;
 }

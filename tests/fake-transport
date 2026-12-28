@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in transport for the courier tests: it reads the message and
+# exits with the code in $1.
+cat > /dev/null
+exit "$1"

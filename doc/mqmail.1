@@ -58,6 +58,18 @@ mqmail \- mailboxes and message queues for functions
 .RB [ \-\-runtime
 .IR PATH ]
 .br
+.B mqmail courier
+.RI [ HOST ]
+.RB [ \-\-once ]
+|
+.B receive
+.RB [ \-\-peer
+.IR NAME ]
+.RI < message
+|
+.B resume
+.I ADDRESS
+.br
 .B mqmail keygen
 .I FILE
 |
@@ -111,11 +123,20 @@ The mailbox of a function is
 its messages have exactly
 .I ARITY
 arguments, one per line of the body.
-Only this machine is supported as
-.IR HOST :
+A message to another
+.I HOST
+waits in the outbox
+.BI out. HOST
+until
+.B mqmail courier
+moves it.
+The names of this machine are
 .BR local ,
 .BR localhost ,
-or the host name.
+the host name, and the names of
+.B local =
+in
+.IR hosts.conf .
 .SH COMMANDS
 .TP
 .B send
@@ -206,10 +227,41 @@ With
 .BR \-\-once ,
 stop when no message waits; else run until SIGTERM or SIGINT.
 .TP
+.B courier
+Move the messages of each outbox (or of
+.IR HOST )
+with the transport of the host in
+.IR ROOT /hosts.conf ,
+one message at a time on its stdin.
+Exit 0 of the transport: done; 3 or 4: dead, with a bounce; any other
+code: one more try later.
+With
+.BR \-\-once ,
+stop when no message waits.
+.TP
+.B receive
+Deliver one whole message from a transport to the mailbox of its
+.B To
+header.
+A
+.B To
+of another host or of an outbox, and a
+.B From
+of this host, are refused.
+Use it as the forced command of the SSH key of a peer:
+.nf
+restrict,command="mqmail receive \-\-peer laptop" ssh\-ed25519 AAAA...
+.fi
+.TP
+.B resume
+Close the breaker of the function at
+.IR ADDRESS .
+.TP
 .BR keygen ", " pubkey ", " sign
 Make a secret key in
 .I FILE
-(mode 0600) and print its public key; print the public key of
+(mode 0600) and print its public key
+.RB ( ed25519: BASE64); print the public key of
 .IR FILE ;
 or sign the whole message on stdin.
 Send a signed message with
@@ -254,9 +306,39 @@ values accepted.
 For a function: the time of a run (default 10) and its memory (default
 64 MiB; 0: no limit).
 .TP
-.BR signatures= yes ", keys=" KEY1,KEY2
-Accept only messages signed by one of these public keys, and each
-Message-ID only one time.
+.BR signatures= yes ", keys=" ALG:KEY[@YYYY-MM-DD],...
+Accept only messages signed by one of these public keys (to the end of
+its date), with a
+.B Date
+in
+.BI date_window= SECS
+of now, and each Message-ID only one time.
+A take checks the signature again, so a removed key stops its queued
+messages.
+.TP
+.BR order= strict|skip ", backoff=" SECS ", backoff_limit=" SECS
+While a returned message waits for its backoff (two times longer each
+try), the others wait too, or go first.
+.TP
+.BI byte_limit= BYTES ", reserve=" PERCENT ", quota=" N
+Bytes in
+.IR new ,
+free space of the disk to keep (default 1), and messages a minute for
+each sender (a key id, or the peer of
+.BR receive );
+over them, exit 5.
+.TP
+.BI cooldown= SECS
+For a function: the first cooldown of its breaker (default 10).
+.SH HOSTS.CONF
+.nf
+local = far far.example.com
+laptop = ssh \-T \-o BatchMode=yes mq@laptop.example mqmail receive
+.fi
+Use OpenSSH 9.0 or later: its key exchange is post-quantum
+.RB ( sntrup761x25519 ;
+.B mlkem768x25519
+from OpenSSH 10).
 .SH ENVIRONMENT
 .TP
 .B MQMAIL_ROOT
@@ -274,7 +356,8 @@ The WASI runtime of
 .BR dispatch .
 .SH EXIT STATUS
 0 done, 1 an error, 2 usage, 3 refused (size, headers, arity, address,
-signature, a limit), 4 unsafe (a link, a wrong owner or mode).
+signature), 4 unsafe (a link, a wrong owner or mode), 5 busy (a limit,
+the disk reserve, a quota: try again later).
 .SH EXAMPLES
 .nf
 echo hello | mqmail send mq://local/notes
