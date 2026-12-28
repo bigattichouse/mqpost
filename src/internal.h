@@ -61,6 +61,13 @@ int mq__new_fd(const mq_box *box);
 const char *mq__path(const mq_box *box);
 size_t mq__count_new(mq_box *box);
 
+/* A copy of a WebAssembly module whose memories have a maximum of no more
+ * than max_pages (64 KiB each; REQ-093). 0; -1: not a module that mqmail
+ * can read; -2: it can not be limited (an imported or 64-bit memory, or a
+ * minimum over the limit). The caller frees *out. */
+int mq__wasm_limit(const unsigned char *in, size_t len, unsigned long max_pages,
+                   unsigned char **out, size_t *outlen);
+
 /* For dispatch.c. */
 int mq__durable_root(char *out, size_t outlen);  /* $MQMAIL_ROOT, else ~/.local/share/mqmail */
 long mq__time_limit(const mq_box *box);

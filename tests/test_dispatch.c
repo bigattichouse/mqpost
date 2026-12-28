@@ -1,11 +1,15 @@
 /* The dispatcher, with a stand-in runtime (tests/fake-runtime):
- * V-050 V-051 V-053 V-054, supervision, and no environment. V-052 and
- * V-093 need a real WASI runtime and module: they SKIP without iwasm. */
+ * V-050 V-051 V-053 V-054, supervision, and no environment. Then with
+ * the real runtime and modules (MQMAIL_TEST_IWASM, MQMAIL_TEST_WASM, set
+ * by `make test WASI_SDK=...`): V-050, V-052, V-053, V-054, V-093. The
+ * stand-in modules are text, so their mailboxes have memory_limit=0. */
 #include <errno.h>
 #include <limits.h>
 #include <time.h>
 #include "tap.h"
 #include "mqmail.h"
+
+#define NOLIMIT "memory_limit=0\n"
 
 static char *root;
 static char runtime[PATH_MAX];
@@ -68,12 +72,118 @@ static int reply_body(const char *box, char *out, size_t len, char *path, size_t
     return 1;
 }
 
+/* Copy a built module into ROOT/functions/SERVICE/FUNCTION.wasm. */
+static int copy_module(const char *dir, const char *file, const char *service, const char *function)
+{
+    char src[4096], dst[4096], buf[65536];
+    FILE *in, *out;
+    size_t n;
+
+    module(service, function, "");
+    snprintf(src, sizeof src, "%s/%s", dir, file);
+    snprintf(dst, sizeof dst, "%s/functions/%s/%s.wasm", root, service, function);
+    in = fopen(src, "rb");
+    out = fopen(dst, "wb");
+    if (in == NULL || out == NULL) {
+        if (in) fclose(in);
+        if (out) fclose(out);
+        return 0;
+    }
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0)
+        fwrite(buf, 1, n, out);
+    fclose(in);
+    return fclose(out) == 0;
+}
+
 static double now_s(void)
 {
     struct timespec ts;
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static void real_runtime(void)
+{
+    const char *wasm = getenv("MQMAIL_TEST_WASM"), *iwasm = getenv("MQMAIL_TEST_IWASM");
+    char rt[4096], body[9000], path[4096], p[4096], own[4096], other[4096], want[9000], name[512];
+    mq_box *b;
+    double t0, took;
+    int have;
+
+    have = wasm && *wasm && iwasm && *iwasm && copy_module(wasm, "add.wasm", "math", "add");
+    if (have) {
+        /* The runtime by its full path, so that a test does not hang on PATH. */
+        snprintf(rt, sizeof rt, "%s", iwasm);
+        b = NULL;
+        have = mq_dispatch(root, rt, 1, 1) == MQ_OK;
+    }
+    if (!have) {
+        const char *why = "needs make test WASI_SDK=... IWASM=...";
+        skip(why, "V-050 run-function: with iwasm");
+        skip(why, "V-052 function-sandbox: an open outside the data folder is refused");
+        skip(why, "V-053 time-limit: with iwasm");
+        skip(why, "V-093 memory-limit: 2 GiB with a limit of 64 MiB fails");
+        return;
+    }
+
+    b = function_box("mq://local/math/add/2", NULL);
+    call(b, "2\n3\n", "mq://local/real", NULL, 0);
+    mq_dispatch(root, rt, 1, 1);
+    ok(reply_body("real", body, sizeof body, path, sizeof path) && strcmp(body, "5\n") == 0,
+       "V-050 run-function: with iwasm, add 2 3 gives the body 5");
+    mq_close(b);
+
+    /* V-052: its own data folder, yes; another service, and /etc, no. */
+    copy_module(wasm, "escape.wasm", "spy", "look");
+    snprintf(p, sizeof p, "%s/data", root);
+    mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/data/spy", root);
+    mkdir(p, 0700);
+    snprintf(own, sizeof own, "%s/data/spy/mine.txt", root);
+    write_text(own, "mine\n");
+    snprintf(p, sizeof p, "%s/data/bank", root);
+    mkdir(p, 0700);
+    snprintf(other, sizeof other, "%s/data/bank/secret.txt", root);
+    write_text(other, "secret\n");
+    b = function_box("mq://local/spy/look/2", NULL);
+    snprintf(body, sizeof body, "%s\n%s\n", own, other);
+    call(b, body, "mq://local/spyout", NULL, 0);
+    mq_dispatch(root, rt, 1, 1);
+    snprintf(want, sizeof want, "opened %s\nrefused %s\nrefused /etc/passwd\n", own, other);
+    ok(reply_body("spyout", body, sizeof body, path, sizeof path) && strcmp(body, want) == 0,
+       "V-052 function-sandbox: the function opens its own data, and an open outside it is refused");
+    if (strcmp(body, want) != 0)
+        printf("# got: %s", body);
+    mq_close(b);
+
+    /* V-053 and V-054 with iwasm. */
+    copy_module(wasm, "loop.wasm", "spin", "loop");
+    b = function_box("mq://local/spin/loop/0", "time_limit=1\ntry_limit=0\n");
+    call(b, "", NULL, NULL, 0);
+    t0 = now_s();
+    mq_dispatch(root, rt, 1, 1);
+    took = now_s() - t0;
+    ok(took >= 1.0 && took <= 2.0 && only_in(root, "spin.loop.0", "dead", name, sizeof name) &&
+       strstr(name, ",T=1") != NULL,
+       "V-053 time-limit: with iwasm, stopped in 1 s to 2 s (%.2f s), a try count of 1", took);
+    mq_close(b);
+
+    /* V-093: 2 GiB with a limit of 64 MiB (the default). */
+    copy_module(wasm, "hog.wasm", "mem", "hog");
+    b = function_box("mq://local/mem/hog/0", "memory_limit=67108864\ntry_limit=0\n");
+    call(b, "", "mq://local/hogout", NULL, 0);
+    mq_dispatch(root, rt, 1, 1);
+    {
+        char v[64];
+        /* No reply: only the bounce of the dead letter. */
+        ok(reply_body("hogout", body, sizeof body, path, sizeof path) &&
+           mq_header(path, "Type", v, sizeof v) == MQ_OK && strcmp(v, "mqmail.bounce") == 0,
+           "V-093 memory-limit: a failure of the function (a bounce, no reply)");
+    }
+    ok(only_in(root, "mem.hog.0", "dead", name, sizeof name) && strstr(name, ",T=1") != NULL,
+       "V-093 memory-limit: a try count of 1 on the message");
+    mq_close(b);
 }
 
 int main(void)
@@ -91,7 +201,7 @@ int main(void)
 
     /* V-050 run-function, V-051 reply */
     module("notes", "add", "add\n");
-    b = function_box("mq://local/notes/add/2", NULL);
+    b = function_box("mq://local/notes/add/2", NOLIMIT);
     call(b, "2\n3\n", "mq://local/me", id, sizeof id);
     rc = mq_dispatch(root, runtime, 1, 1);
     ok(rc == MQ_OK && reply_body("me", body, sizeof body, path, sizeof path) && strcmp(body, "5\n") == 0,
@@ -112,7 +222,7 @@ int main(void)
 
     /* The arguments are argv, one line each, spaces kept. */
     module("t", "args", "args\n");
-    b = function_box("mq://local/t/args/2", NULL);
+    b = function_box("mq://local/t/args/2", NOLIMIT);
     call(b, "a b\n\n", "mq://local/argv", NULL, 0);
     mq_dispatch(root, runtime, 1, 1);
     ok(reply_body("argv", body, sizeof body, path, sizeof path) && strcmp(body, "[a b]\n[]\n") == 0,
@@ -122,7 +232,7 @@ int main(void)
     /* REQ-052, for the part that the dispatcher does: no environment, and
      * the data folder of the service as the one directory. */
     module("sys", "env", "env\n");
-    b = function_box("mq://local/sys/env/0", NULL);
+    b = function_box("mq://local/sys/env/0", NOLIMIT);
     setenv("MQMAIL_SECRET", "x", 1);
     call(b, "", "mq://local/envout", NULL, 0);
     mq_dispatch(root, runtime, 1, 1);
@@ -131,7 +241,7 @@ int main(void)
        "V-052 function-sandbox: the function gets no environment");
     mq_close(b);
     module("sys", "dir", "dir\n");
-    b = function_box("mq://local/sys/dir/0", NULL);
+    b = function_box("mq://local/sys/dir/0", NOLIMIT);
     call(b, "", "mq://local/dirout", NULL, 0);
     mq_dispatch(root, runtime, 1, 1);
     snprintf(want, sizeof want, "%s/data/sys\n%s/data/sys\n", root, root);
@@ -141,7 +251,7 @@ int main(void)
 
     /* V-053 time-limit, V-054 return-after-stop. try_limit=0: one run. */
     module("slow", "loop", "loop\n");
-    b = function_box("mq://local/slow/loop/0", "time_limit=1\ntry_limit=0\n");
+    b = function_box("mq://local/slow/loop/0", NOLIMIT "time_limit=1\ntry_limit=0\n");
     call(b, "", NULL, NULL, 0);
     t0 = now_s();
     mq_dispatch(root, runtime, 1, 1);
@@ -157,7 +267,7 @@ int main(void)
 
     /* Supervision: 3 failures in 60 s pause the function. */
     module("bad", "fail", "fail\n");
-    b = function_box("mq://local/bad/fail/0", "try_limit=10\n");
+    b = function_box("mq://local/bad/fail/0", NOLIMIT "try_limit=10\n");
     call(b, "", NULL, NULL, 0);
     t0 = now_s();
     mq_dispatch(root, runtime, 1, 1);
@@ -175,8 +285,7 @@ int main(void)
 
     ok(mq_dispatch(root, "/no/such/runtime", 1, 1) == MQ_ERR, "dispatch: a missing runtime is an error");
 
-    skip("needs iwasm and a WASI module", "V-052 function-sandbox: an open outside the data folder is refused");
-    skip("needs iwasm and a WASI module", "V-093 memory-limit: 2 GiB with a limit of 64 MiB fails");
+    real_runtime();
 
     remove_tree(root);
     free(root);

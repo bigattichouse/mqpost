@@ -56,7 +56,7 @@ to the design.
 | Risk | Effect | Mitigation | Requirement |
 |---|---|---|---|
 | A function loops for ever | The dispatcher hangs | A time limit; the message returns | REQ-053, REQ-054 |
-| A function asks for much memory | The machine runs out | A memory limit per function (**not built yet**: see design.md) | REQ-093 |
+| A function asks for much memory | The machine runs out | The memory maximum of the module is set to the limit of the function | REQ-093 |
 | A function writes a very large result | The dispatcher uses much memory | A result of 1 MiB or more is a failure | design.md, As built |
 | A function reads other data | Data of another service leaks | One data folder per service, no sockets, no environment | REQ-052 |
 | A function fails three times in a short time | A loop of failures | The function pauses, a message to the `mqmail` mailbox | design.md, Supervision |

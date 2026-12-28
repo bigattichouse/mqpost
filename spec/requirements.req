@@ -11,8 +11,8 @@ spec/design.md has the design and the decisions.*
 **Status.** The tests are the target. Each Verify block becomes a test in
 tests/. The mailbox core, the parser, the addresses, watch, bounces, the
 duplicate check, and the dispatcher have tests and code. The dispatcher
-tests use a stand-in runtime. V-052 (in part) and V-093 need a WASI
-runtime, and V-061 and V-094 need Monocypher: they have no full test yet.
+tests use a stand-in runtime, and the real runtime (iwasm) when the build
+has a WASI SDK. V-061 and V-094 need Monocypher: they have no test yet.
 The build tests V-071.
 
 ## Glossary

@@ -194,11 +194,67 @@ static int message_args(const char *path, int arity, char ***argv_out, char **bo
 
 enum { RUN_OK, RUN_FAIL, RUN_TIMEOUT };
 
+/* The module with the memory limit (REQ-093), in path: a copy next to the
+ * module, .FUNCTION.PAGES.wasm, made again when the module is newer. */
+static int limited_module(const char *module, const char *dir, const char *function,
+                          long limit, char *path, size_t pathlen)
+{
+    struct stat src, dst;
+    unsigned char *in, *out;
+    size_t len = 0, outlen;
+    char tmp[4200];
+    unsigned long pages = (unsigned long)(limit / 65536);
+    int fd, rc;
+
+    if ((size_t)snprintf(path, pathlen, "%s/.%s.%lu.wasm", dir, function, pages) >= pathlen ||
+        (size_t)snprintf(tmp, sizeof tmp, "%s.%ld", path, (long)getpid()) >= sizeof tmp)
+        return -1;
+    if (lstat(module, &src) != 0 || !S_ISREG(src.st_mode) || src.st_size > 256L * 1024 * 1024)
+        return -1;
+    if (lstat(path, &dst) == 0 && S_ISREG(dst.st_mode) &&
+        (dst.st_mtim.tv_sec > src.st_mtim.tv_sec ||
+         (dst.st_mtim.tv_sec == src.st_mtim.tv_sec && dst.st_mtim.tv_nsec > src.st_mtim.tv_nsec)))
+        return 0;
+
+    fd = open(module, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+        return -1;
+    in = malloc((size_t)src.st_size + 1);
+    while (in != NULL && len < (size_t)src.st_size) {
+        ssize_t r = read(fd, in + len, (size_t)src.st_size - len);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        len += (size_t)r;
+    }
+    close(fd);
+    if (in == NULL)
+        return -1;
+    rc = mq__wasm_limit(in, len, pages, &out, &outlen);
+    free(in);
+    if (rc != 0) {
+        fprintf(stderr, "mqmail dispatch: %s: %s\n", module,
+                rc == -2 ? "the memory can not be limited" : "not a module");
+        return -1;
+    }
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    rc = fd >= 0 && write(fd, out, outlen) == (ssize_t)outlen ? 0 : -1;
+    free(out);
+    if (fd >= 0 && close(fd) != 0)
+        rc = -1;
+    if (rc == 0 && rename(tmp, path) != 0)
+        rc = -1;
+    if (rc != 0)
+        unlink(tmp);
+    return rc;
+}
+
 /* Run the module of f with args; the result into *out. */
 static int run_module(const char *runtime, const char *root, const fn_entry *f,
-                      char **args, long time_limit, char **out, size_t *outlen)
+                      char **args, long time_limit, long memory_limit, char **out, size_t *outlen)
 {
-    char module[4096], dir[4200], data[4096];
+    char module[4096], dir[4200], data[4096], limited[4096], fdir[4096];
     char *argv[260];
     char *result;
     size_t got = 0;
@@ -214,9 +270,14 @@ static int run_module(const char *runtime, const char *root, const fn_entry *f,
     if (!FIT(data, "%s/data/%s", root, f->service))
         return RUN_FAIL;
     mkdir(data, 0700);
-    if (!FIT(dir, "--dir=%s", data))
+    if (!FIT(dir, "--dir=%s", data) || !FIT(fdir, "%s/functions/%s", root, f->service))
         return RUN_FAIL;
 #undef FIT
+    if (memory_limit > 0) {
+        if (limited_module(module, fdir, f->function, memory_limit, limited, sizeof limited) != 0)
+            return RUN_FAIL;
+        strcpy(module, limited);
+    }
 
     argv[0] = (char *)runtime;
     argv[1] = dir;
@@ -380,7 +441,8 @@ static int dispatch_one(const char *runtime, const char *root, mq_box *box, cons
         mq_return(box, path);
         return RUN_FAIL;
     }
-    rc = run_module(runtime, root, &f, args, mq__time_limit(box), &result, &len);
+    rc = run_module(runtime, root, &f, args, mq__time_limit(box), mq__memory_limit(box),
+                    &result, &len);
     free(args);
     free(body);
     if (rc == RUN_OK) {

@@ -9,7 +9,7 @@ LIBOBJ  := $(LIBSRC:src/%.c=build/%.o)
 SPEC    := spec/requirements.req
 EARS    ?= ears
 
-.PHONY: all test lint clean
+.PHONY: all test lint clean wasm
 all: build/mqmail build/libmqmail.a
 
 build/%.o: src/%.c include/mqmail.h
@@ -41,8 +41,28 @@ build/tests/fuzz_parse: tests/fuzz_parse.c src/message.c src/address.c src/inter
 	@mkdir -p build/tests
 	$(CC) $(STD) $(CFLAGS) $(SAN) -Isrc -o $@ tests/fuzz_parse.c src/message.c src/address.c
 
+# WebAssembly modules: the examples and the modules of the dispatcher
+# tests (V-050 to V-054, V-093). With WASI_SDK and IWASM set, make test
+# runs the dispatcher with the real runtime; without them, those SKIP.
+WASI_SDK ?=
+IWASM    ?= iwasm
+WASM_CC   = $(WASI_SDK)/bin/clang --target=wasm32-wasip1 --sysroot=$(WASI_SDK)/share/wasi-sysroot -O2
+WASM     := $(if $(WASI_SDK),build/wasm/add.wasm build/wasm/escape.wasm build/wasm/hog.wasm build/wasm/loop.wasm)
+
+build/wasm/add.wasm: examples/add.c
+	@mkdir -p build/wasm
+	$(WASM_CC) -o $@ $<
+
+build/wasm/%.wasm: tests/wasm/%.c
+	@mkdir -p build/wasm
+	$(WASM_CC) -o $@ $<
+
+wasm: $(WASM)
+
 # Each test program and script prints TAP; a failure fails the target.
-test: all $(TESTBIN) build/tests/test_watch_poll build/tests/fuzz_parse
+test: export MQMAIL_TEST_WASM = $(if $(WASI_SDK),$(CURDIR)/build/wasm)
+test: export MQMAIL_TEST_IWASM = $(IWASM)
+test: all $(TESTBIN) build/tests/test_watch_poll build/tests/fuzz_parse $(WASM)
 	@status=0; \
 	for t in build/tests/test_* build/tests/fuzz_parse; do \
 	    echo "# $$t"; $$t || status=1; \

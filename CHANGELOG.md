@@ -37,8 +37,12 @@ All important changes to mqmail are in this file. The format is
   [--runtime PATH]`. It runs each function with an external WASI runtime,
   sends the result to Reply-To, stops a run at its time limit, and pauses
   a function after 3 failures in 60 s.
-- The keys time_limit and memory_limit in box.conf. The dispatcher does
-  not enforce memory_limit yet.
+- The keys time_limit and memory_limit in box.conf.
+- The memory limit of a function: the dispatcher runs a copy of the
+  module with a memory maximum that is no more than the limit.
+- An example function (examples/add.c) and test modules in tests/wasm.
+  `make test WASI_SDK=... IWASM=...` runs the dispatcher tests with the
+  real runtime.
 
 ### Changed
 

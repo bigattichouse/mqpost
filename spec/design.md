@@ -180,11 +180,20 @@ strategies beyond that.
 - A paused function stays paused until the dispatcher restarts.
 - A result of 1 MiB or more is a failure. A reply has
   `Type: mqmail.reply` and is from the address of the function.
-- **Not done:** the memory limit (REQ-093). `memory_limit=` is read, but
-  the way to give it to the runtime depends on the runtime: `RLIMIT_AS`
-  breaks a runtime that reserves guard pages, so it waits for a test with
-  the real `iwasm`. The sandbox of the files (REQ-052) is the runtime's
-  `--dir`; it also waits for that test.
+- **The memory limit** (REQ-093; decision 2026-12-27): the runtime gets a
+  copy of the module, `functions/SERVICE/.FUNCTION.PAGES.wasm`, whose
+  memory maximum is no more than `memory_limit` (default 64 MiB), so a
+  `memory.grow` past it fails in the sandbox. This works with each
+  runtime. A process limit does not: `RLIMIT_AS` crashes `iwasm`, which
+  reserves 8 GB of guard pages, and `RLIMIT_DATA` does not count wasm
+  memory (tested with WAMR 2.4.6). A module that imports its memory, has
+  a 64-bit memory, or has a minimum over the limit fails without a run.
+  `memory_limit=0` turns the limit off, as the owner of the box chooses.
+- The sandbox of the files (REQ-052) is the runtime's `--dir`: tested
+  with WAMR 2.4.6, a function opens its own data folder, and not another
+  service's or `/etc`.
+- Tested with WAMR `iwasm` 2.4.6 and wasi-sdk 35 (`make test WASI_SDK=...
+  IWASM=...`).
 
 ## Between machines
 

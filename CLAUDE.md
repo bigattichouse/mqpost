@@ -38,3 +38,5 @@ make lint     # the spec: ears, ears-lint, ste-lint
 ```
 
 `make lint` needs an `ears` binary on the PATH, or `make lint EARS=/path/to/ears`.
+`make test WASI_SDK=/path/to/wasi-sdk IWASM=/path/to/iwasm` also runs the
+dispatcher tests with the real runtime; without them, those tests SKIP.
