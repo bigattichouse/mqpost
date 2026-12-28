@@ -41,7 +41,7 @@ docker run --rm --cap-add SYS_PTRACE -v "$PWD":/src:ro \
 ```
 
 Expect no `not ok` line. A test that fails only there can use a GNU
-option of a tool (for example `touch -d '2 hours ago'` in tests/cli.sh);
+option of a tool (the tests use POSIX `touch -t`, not GNU `touch -d`);
 change the test, not the code.
 
 ### 1b. The courier between two real machines (REQ-100 to REQ-107, REQ-118)

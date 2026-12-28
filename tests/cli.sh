@@ -131,7 +131,7 @@ ok $? "command: watch with a timeout prints nothing for an empty mailbox"
 # clean
 m=$(echo c | "$MQ" send mq://local/c > /dev/null; "$MQ" take c) && "$MQ" finish "$m" &&
     [ "$("$MQ" clean c --older-than 3600)" = 0 ] &&
-    touch -d '2 hours ago' "$ROOT/root/c/done/"* && [ "$("$MQ" clean c --older-than 3600)" = 1 ]
+    touch -t 200001010000 "$ROOT/root/c/done/"* && [ "$("$MQ" clean c --older-than 3600)" = 1 ]
 ok $? "command: clean removes the files in done that are older than the limit"
 
 # V-061 signatures, V-094 replay, at the command
