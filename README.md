@@ -1,0 +1,30 @@
+# mqbox
+
+Mailboxes and message queues for functions, in POSIX C.
+
+- **A mailbox is a directory** with Maildir semantics: a sender writes a
+  message into `tmp/` and renames it into `new/`; a receiver claims it by
+  renaming it into `cur/`, and files it in `done/`. No daemon, no lock, no
+  database. A crash loses nothing that was written, and what was being
+  handled gets one more try.
+- **A message is like mail:** a few headers (`From`, `To`, `Message-ID`,
+  `In-Reply-To`, `Reply-To`, `Expires`, `Type`) and a body.
+- **A function is a WebAssembly module** with a mailbox of its own, named
+  by a URI with its arity, as in Erlang:
+  `mq://host/notes/add/2`. The dispatcher runs the module for each message,
+  in a sandbox, and sends the result to the `Reply-To` address.
+- **Durable or ephemeral:** a durable mailbox is on disk and fsynced; an
+  ephemeral one lives in the temporary directory and goes away at a
+  restart.
+
+```
+echo hello | mqbox send mq://local/notes
+m=$(mqbox take notes) && mqbox body "$m" && mqbox finish "$m"
+printf '2\n3\n' | mqbox send mq://local/math/add/2 --reply-to mq://local/me
+```
+
+**Status:** the specification. Nothing is built yet: see `spec/`.
+
+- `spec/requirements.req` — requirements and tests (BluePrint format)
+- `spec/design.md` — the design and its decisions
+- `include/mqbox.h` — the draft C API
