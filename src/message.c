@@ -253,7 +253,7 @@ int mq_body(const char *path, char **body, size_t *len)
 
 /* Days from 1970-01-01 to y-m-d in the Gregorian calendar (no timegm in
  * POSIX). */
-static long days_from_civil(long y, long m, long d)
+long mq__days_from_civil(long y, long m, long d)
 {
     long era, yoe, doy, doe;
 
@@ -326,7 +326,7 @@ int mq__parse_date(const char *s, size_t len, time_t *out)
     if (pos != len || day < 1 || day > 31 || hh > 23 || mm > 59 || ss > 60 ||
         zone % 100 > 59 || year < 1970 || year > 9999)
         return -1;
-    *out = (time_t)(days_from_civil(year, month, day) * 86400L + hh * 3600 + mm * 60 + ss -
+    *out = (time_t)(mq__days_from_civil(year, month, day) * 86400L + hh * 3600 + mm * 60 + ss -
                     sign * ((zone / 100) * 3600 + (zone % 100) * 60));
     return 0;
 }

@@ -43,7 +43,8 @@ struct mq_box {
     long memory_limit;        /* for a function: bytes (REQ-093) */
     char types[512];          /* box.conf types=: comma-separated, or empty */
     int signatures;           /* box.conf signatures=yes (REQ-061) */
-    char keys[8192];          /* box.conf keys=: base64, comma-separated */
+    char keys[8192];          /* box.conf keys=: ALG:BASE64[@DATE], comma-separated */
+    long date_window;         /* seconds, for signed messages (REQ-114) */
     int got_fd;               /* got/: the IDs of signed messages (REQ-094) */
     long last_sec, last_usec; /* the newest name in new/ and cur/ at the open */
 };
@@ -234,6 +235,7 @@ static int read_conf(mq_box *b)
         NUMBER("message_limit", message_limit)
         NUMBER("byte_limit", byte_limit)
         NUMBER("reserve", reserve)
+        NUMBER("date_window", date_window)
         NUMBER("max_age", max_age)
         NUMBER("time_limit", time_limit)
         NUMBER("memory_limit", memory_limit)
@@ -402,6 +404,7 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     b->try_limit = 5;
     b->lease = 300;
     b->reserve = 1;
+    b->date_window = 86400;
     b->time_limit = 10;
     b->memory_limit = 64L * 1024 * 1024;
     n = snprintf(b->path, sizeof b->path, "%s/%s", root, name);
@@ -827,10 +830,16 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
         /* REQ-061: a good signature from a listed key, on a message that
          * needs no header from mqmail. REQ-094: a Message-ID that the
          * mailbox got before is a replay. */
-        const mq_hdr *id = mq__find(&m, "Message-ID");
+        const mq_hdr *id = mq__find(&m, "Message-ID"), *dh = mq__find(&m, "Date");
+        struct timespec now;
+        time_t dt;
         int fd;
-        if (id == NULL || mq__find(&m, "Date") == NULL ||
-            mq__verify(box->keys, msg, len, &m) != 0)
+        if (id == NULL || dh == NULL || mq__verify(box->keys, msg, len, &m, NULL) != 0)
+            return MQ_EREFUSED;
+        /* REQ-114: the signed Date in the window, before or after now. */
+        if (mq__parse_date(dh->value, dh->value_len, &dt) != 0 || mq__clock(&now) != 0 ||
+            (long)dt < (long)now.tv_sec - box->date_window ||
+            (long)dt > (long)now.tv_sec + box->date_window)
             return MQ_EREFUSED;
         mq__id_name(id->value, id->value_len, got_name);
         fd = openat(box->got_fd, got_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
@@ -1118,6 +1127,12 @@ static int give_claimed(mq_box *box, const char *name, time_t now)
         dead_letter(box, F_CUR, name, name, "unreadable");
         return 0;
     }
+    /* REQ-113: the keys of now; a removed or old key stops the message. */
+    if (box->signatures && mq__verify(box->keys, buf, len, &m, NULL) != 0) {
+        free(buf);
+        dead_letter(box, F_CUR, name, name, "the key is not listed now");
+        return 0;
+    }
     h = mq__find(&m, "Message-ID");
     if (h != NULL && id_in_done(box, h->value, h->value_len)) {
         free(buf);
@@ -1363,6 +1378,15 @@ long mq_clean(mq_box *box, long older_than)
         closedir(d);
     } else if (dfd >= 0) {
         close(dfd);
+    }
+    /* REQ-115: the date window refuses a message older than one window,
+     * and a record is at most one window older than its Date. */
+    if (box->signatures && box->got_fd >= 0) {
+        struct old_ctx g;
+        g.fd = box->got_fd;
+        g.before = now.tv_sec - 2 * box->date_window;
+        g.removed = 0;
+        each_entry(box->got_fd, old_fn, &g);
     }
     return c.removed;
 }
