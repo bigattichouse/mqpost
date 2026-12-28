@@ -74,8 +74,12 @@ All important changes to mqmail are in this file. The format is
 - Quotas for each sender (key id or peer), and no backscatter: no bounce
   to another host for a message with no good signature.
 
+- A Signature line can be 32768 bytes (REQ-116), so a post-quantum
+  signature fits; each other header line keeps 998.
+
 ### Changed
 
+- box.conf has one `key=` line for each key; `keys=` is refused.
 - V-089: the message limit gives the exit code 5, not 3.
 - A function is not paused until a restart: its breaker opens and
   closes (REQ-124 to REQ-128).

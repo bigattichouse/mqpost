@@ -3,7 +3,8 @@
  * Headers, one per line ("Name: value"), an empty line, and a body. Lines
  * end in LF. The header set is closed (REQ-014); there are no folded
  * lines, no repeated headers, at most 32 header lines (REQ-085), and at
- * most 998 bytes in a header line (REQ-084).
+ * most 998 bytes in a header line (REQ-084), but 32768 in the Signature
+ * line (REQ-116).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -60,9 +61,13 @@ int mq__parse(const char *buf, size_t len, mq_msg *out)
             out->body_off = pos + 1;
             return MQ_OK;
         }
-        /* Find the end of the line, with a bound. */
+        /* Find the end of the line, with a bound: 998 bytes, or 32768 for
+         * the Signature line (REQ-084, REQ-116). The name is known before
+         * byte 998, because the colon must come first. */
         for (end = pos; end < len && buf[end] != '\n'; end++) {
-            if (end - start >= MQ_MAX_LINE)
+            if (end - start >= MQ_MAX_LINE &&
+                (!have_colon || !same_name(buf + start, colon - start, "Signature") ||
+                 end - start >= MQ_MAX_SIG_LINE))
                 return MQ_EREFUSED;
             if (buf[end] == '\r' || buf[end] == '\0')
                 return MQ_EREFUSED;

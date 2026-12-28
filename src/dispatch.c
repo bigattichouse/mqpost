@@ -371,10 +371,19 @@ static int run_module(const char *runtime, const char *root, const fn_entry *f,
         pause_ms(5);
     }
     if (timed_out) {
+        fprintf(stderr, "mqmail dispatch: %s: stopped at its time limit of %ld s\n", f->box, time_limit);
         free(result);
         return RUN_TIMEOUT;
     }
     if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || (long)got >= MAX_RESULT) {
+        /* A person must see why a run failed: the runtime's own stderr
+         * goes to /dev/null. */
+        if ((long)got >= MAX_RESULT)
+            fprintf(stderr, "mqmail dispatch: %s: the result is 1 MiB or more\n", f->box);
+        else if (status != -1 && WIFSIGNALED(status))
+            fprintf(stderr, "mqmail dispatch: %s: the runtime ended on signal %d\n", f->box, WTERMSIG(status));
+        else if (status != -1)
+            fprintf(stderr, "mqmail dispatch: %s: the run exited with %d\n", f->box, WEXITSTATUS(status));
         free(result);
         return RUN_FAIL;
     }

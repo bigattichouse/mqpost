@@ -80,6 +80,22 @@ int main(void)
        "V-085 header-count: a message with 33 header lines is refused");
     ok(deliver(root, buf) == MQ_EREFUSED, "V-085 header-count: mq_deliver refuses it");
 
+    /* V-116 signature-line: 32768 bytes are the bound of the Signature line. */
+    {
+        static char big[32800];
+        size_t n;
+        memcpy(big, "Signature: ", 11);
+        memset(big + 11, 'A', 32769 - 11);
+        memcpy(big + 32769, "\n\nbody\n", 7);
+        ok(mq__parse(big, 32769 + 7, &m) == MQ_EREFUSED, "V-116 signature-line: a Signature line of 32769 bytes is refused");
+        n = 32768;
+        memcpy(big + n, "\n\nbody\n", 7);
+        ok(mq__parse(big, n + 7, &m) == MQ_OK && m.h[0].value_len == 32768 - 11,
+           "V-116 signature-line: a Signature line of 32768 bytes is accepted by the parser");
+        memcpy(big, "Type:      ", 11);
+        ok(mq__parse(big, n + 7, &m) == MQ_EREFUSED, "V-084 long-header: the bound of 32768 is for the Signature line only");
+    }
+
     /* The parser on its edges. */
     ok(mq__parse("Type: t\n", 8, &m) == MQ_EREFUSED, "parser: no empty line is refused");
     ok(mq__parse("Type: t\r\n\nb", 11, &m) == MQ_EREFUSED, "parser: a CR in a header line is refused");

@@ -428,12 +428,12 @@ Requirement REQ-083 [event]:
     Expect a bounce to the sender of the message.
 
 Requirement REQ-084 [unwanted]:
-  If a header line is longer than 998 bytes, then mqmail shall refuse the message.
+  If a header line that is not the Signature line is longer than 998 bytes, then mqmail shall refuse the message.
   Because a parser with a fixed buffer must never write past its end.
   Level: system.
 
   Verify V-084 long-header:
-    Given a message with a header line of 999 bytes (exact).
+    Given a message with a Type header line of 999 bytes (exact).
     When a sender sends the message.
     Expect the exit code 3 (exact) from the send.
 
@@ -876,3 +876,13 @@ Requirement REQ-134 [unwanted]:
     When mqmail moves the message into dead.
     Expect no message in the outbox "out.far".
 
+Requirement REQ-116 [unwanted]:
+  If the Signature line of a message is longer than 32768 bytes, then mqmail shall refuse the message.
+  Because a post-quantum signature is larger than 998 bytes, but the parser must keep a fixed bound.
+  Level: system.
+
+  Verify V-116 signature-line:
+    Given a message with a Signature line of 32769 bytes (exact).
+    When the parser reads the message.
+    Expect a refusal.
+    Expect no refusal for a Signature line of 32768 bytes (exact).

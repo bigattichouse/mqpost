@@ -42,7 +42,7 @@ mqmail courier --once        # or run it as a service
 
 ```
 pub=$(mqmail keygen ~/.mqmail.key)        # on the sender
-printf 'signatures=yes\nkeys=%s\n' "$pub" > ~/.local/share/mqmail/inbox/box.conf
+printf 'signatures=yes\nkey=%s\n' "$pub" > ~/.local/share/mqmail/inbox/box.conf
 echo hi | mqmail sign ~/.mqmail.key | mqmail send --raw mq://local/inbox
 ```
 

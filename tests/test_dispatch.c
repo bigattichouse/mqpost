@@ -308,11 +308,17 @@ static void real_runtime(void)
         return;
     }
 
-    b = function_box("mq://local/math/add/2", NULL);
+    /* backoff=0: a run that fails for a moment (the runtime) gets its
+     * next try in the same --once. */
+    b = function_box("mq://local/math/add/2", "backoff=0\n");
     call(b, "2\n3\n", "mq://local/real", NULL, 0);
     mq_dispatch(root, rt, 1, 1);
     ok(reply_body("real", body, sizeof body, path, sizeof path) && strcmp(body, "5\n") == 0,
        "V-050 run-function: with iwasm, add 2 3 gives the body 5");
+    if (count_in(root, "real", "new") != 1)
+        printf("# math.add.2: new %d cur %d done %d dead %d; real %d\n", count_in(root, "math.add.2", "new"),
+               count_in(root, "math.add.2", "cur"), count_in(root, "math.add.2", "done"),
+               count_in(root, "math.add.2", "dead"), count_in(root, "real", "new"));
     mq_close(b);
 
     /* V-052: its own data folder, yes; another service, and /etc, no. */
@@ -327,7 +333,7 @@ static void real_runtime(void)
     mkdir(p, 0700);
     snprintf(other, sizeof other, "%s/data/bank/secret.txt", root);
     write_text(other, "secret\n");
-    b = function_box("mq://local/spy/look/2", NULL);
+    b = function_box("mq://local/spy/look/2", "backoff=0\n");
     snprintf(body, sizeof body, "%s\n%s\n", own, other);
     call(b, body, "mq://local/spyout", NULL, 0);
     mq_dispatch(root, rt, 1, 1);

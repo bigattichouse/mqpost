@@ -103,7 +103,7 @@ codes="$codes$?"
 ok $? "V-133 quota: the third message of one peer gets exit code 5; another peer has its own quota ($codes)"
 pub=$(b keygen "$T/key")
 b count sq > /dev/null
-printf 'signatures=yes\nkeys=%s\nquota=10\n' "$pub" > "$B/sq/box.conf"
+printf 'signatures=yes\nkey=%s\nquota=10\n' "$pub" > "$B/sq/box.conf"
 codes=
 for i in 1 2 3 4 5 6 7 8 9 10 11; do
     printf 'From: mq://far2/x\n\n%s\n' "$i" | b sign "$T/key" | b send --raw mq://local/sq > /dev/null 2>&1
@@ -124,7 +124,7 @@ m=$(b take short) && b return "$m"
 [ "$(count "$B/short/dead")" = 1 ] && [ ! -e "$B/out.faraway" ]
 ok $? "V-134 no-backscatter: no bounce to another host for a message with no signature"
 b count sdead > /dev/null
-printf 'signatures=yes\nkeys=%s\ntry_limit=0\nbackoff=0\n' "$pub" > "$B/sdead/box.conf"
+printf 'signatures=yes\nkey=%s\ntry_limit=0\nbackoff=0\n' "$pub" > "$B/sdead/box.conf"
 printf 'To: mq://local/sdead\nFrom: mq://faraway/x\n\nsigned\n' | b sign "$T/key" | b receive > /dev/null
 m=$(b take sdead) && b return "$m"
 [ "$(count "$B/sdead/dead")" = 1 ] && [ "$(count "$B/out.faraway/new")" = 1 ]

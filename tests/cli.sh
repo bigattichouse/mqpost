@@ -139,7 +139,7 @@ pub=$("$MQ" keygen "$ROOT/key") && [ "$(stat -c %a "$ROOT/key" 2>/dev/null || ec
     [ "$("$MQ" pubkey "$ROOT/key")" = "$pub" ]
 ok $? "command: keygen makes a secret key of mode 0600; pubkey gives the same public key"
 "$MQ" count sbox > /dev/null
-printf 'signatures=yes\nkeys=%s\n' "$pub" > "$ROOT/root/sbox/box.conf"
+printf 'signatures=yes\nkey=%s\n' "$pub" > "$ROOT/root/sbox/box.conf"
 printf 'Type: t\n\nsigned\n' | "$MQ" sign "$ROOT/key" > "$ROOT/signed"
 echo plain > "$IN"
 c1=$(code "$MQ" send mq://local/sbox)

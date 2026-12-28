@@ -306,9 +306,10 @@ values accepted.
 For a function: the time of a run (default 10) and its memory (default
 64 MiB; 0: no limit).
 .TP
-.BR signatures= yes ", keys=" ALG:KEY[@YYYY-MM-DD],...
-Accept only messages signed by one of these public keys (to the end of
-its date), with a
+.BR signatures= yes ", key=" ALG:KEY[@YYYY-MM-DD]
+Accept only messages signed by one of the public keys (one
+.B key=
+line for each; each to the end of its date), with a
 .B Date
 in
 .BI date_window= SECS

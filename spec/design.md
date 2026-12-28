@@ -291,10 +291,25 @@ keys listed in `box.conf` before it is in `new/`.
   mailbox with signatures; a signed Date more than that before or after
   now is refused. `mqmail clean` removes replay records older than two
   windows (REQ-115), so `got/` no longer grows without end.
-- **Post-quantum signatures, later:** a hybrid of Ed25519 and ML-DSA
-  (FIPS 204) is the plan. **Open:** an ML-DSA signature is about 2.4 KB,
-  more than the line limit of 998 bytes (REQ-084), so the form of a large
-  signature is not decided. The header name `Encryption:` is kept for
+- **Large signatures** (REQ-116; decision 2026-12-28): the one
+  `Signature:` line may be up to 32768 bytes; each other header line
+  keeps 998 (REQ-084). There is no folding and no signature in parts:
+  one header is one line with one fixed bound, which is the form that is
+  safest to parse. 32 KiB holds each planned algorithm in base64:
+  Ed25519 (88 characters), ML-DSA-65 (about 4.4 KB), a hybrid of both
+  (about 4.5 KB), and SLH-DSA-128f (about 23 KB). A gateway to a
+  transport with short lines (SMTP) can fold at its edge.
+- **Keys one per line:** `key=ALG:BASE64[@YYYY-MM-DD]`, one line for each
+  key (a post-quantum public key is about 2.6 KB in base64). `keys=` with
+  commas is gone. box.conf can be 64 KiB.
+- **Post-quantum signatures, later** (decision 2026-12-28, by best
+  practice): key exchange first (the SSH transport has it now), then
+  signatures on the slower clock of CNSA 2.0, because a forgery needs a
+  quantum computer at the time of the check, and a signed mqmail message
+  lives one date window. The algorithm name `ed25519+mldsa65` is kept for
+  the hybrid (both signatures must be good), with mldsa-native (PQ Code
+  Package) as the planned code. Do it sooner if mqmail signs long-lived
+  things, such as modules. The header name `Encryption:` is kept for
   end-to-end encryption later (X25519, then a hybrid with ML-KEM).
 
 **Floods as built (decisions 2026-12-28):**
@@ -338,7 +353,7 @@ memory_limit=67108864  # for a function: bytes
 message_limit=0      # messages in new/ at most; 0: no limit
 max_age=0            # seconds; older messages go to dead/; 0: no limit
 signatures=no        # yes: only messages signed by a key in keys=
-keys=                # ALG:BASE64[@YYYY-MM-DD], comma-separated
+key=                 # ALG:BASE64[@YYYY-MM-DD]; one line for each key
 types=               # if set, the only Type: values accepted
 ```
 

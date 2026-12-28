@@ -22,13 +22,14 @@ static const char *const seeds[] = {
     "Type:\n\n",
     ":\n\n",
     "Signature: ed25519:AAAA\nIn-Reply-To: <x>\nReply-To: mq://a/b\nExpires: x\n\n",
+    "Type: t\nSignature: \n\nbody\n",
 };
 
 static const char pieces[] = "\n\r\0: \tTypeFromArgs-ID";
 
 int main(void)
 {
-    static char work[4096];
+    static char work[40000];
     mq_msg m;
     long i, accepted = 0;
     size_t nseeds = sizeof seeds / sizeof seeds[0];
@@ -53,8 +54,9 @@ int main(void)
                     work[next() % len] = (char)next();
                 else if (op == 1 && len > 0)
                     len = next() % len;
-                else if (op == 2 && len + 1000 < sizeof work) {
-                    size_t at = len ? next() % len : 0, run = next() % 1000;
+                else if (op == 2 && len + 34000 < sizeof work) {
+                    /* a long run; at times past the bound of a Signature line */
+                    size_t at = len ? next() % len : 0, run = next() % 8 == 0 ? 32000 + next() % 1600 : next() % 1000;
                     memmove(work + at + run, work + at, len - at);
                     memset(work + at, 'x', run);
                     len += run;

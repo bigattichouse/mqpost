@@ -47,7 +47,7 @@ struct mq_box {
     long memory_limit;        /* for a function: bytes (REQ-093) */
     char types[512];          /* box.conf types=: comma-separated, or empty */
     int signatures;           /* box.conf signatures=yes (REQ-061) */
-    char keys[8192];          /* box.conf keys=: ALG:BASE64[@DATE], comma-separated */
+    char keys[65536];         /* box.conf key= lines, joined with commas */
     long date_window;         /* seconds, for signed messages (REQ-114) */
     long backoff;             /* seconds before the first retry (REQ-120) */
     long backoff_limit;       /* the longest backoff (REQ-121) */
@@ -192,7 +192,7 @@ static int parse_long(const char *s, long *out)
  * never less safe than its owner wrote. */
 static int read_conf(mq_box *b)
 {
-    char buf[16384];
+    static char buf[65536];   /* box.conf; one key of a post-quantum algorithm is ~2.6 KB */
     size_t got = 0;
     char *line, *next;
     int fd;
@@ -261,12 +261,19 @@ static int read_conf(mq_box *b)
             b->order_skip = strcmp(eq + 1, "skip") == 0;
         } else if (strcmp(line, "signatures") == 0) {
             b->signatures = strcmp(eq + 1, "no") != 0;
-        } else if (strcmp(line, "keys") == 0) {
-            if (strlen(eq + 1) >= sizeof b->keys) {
+        } else if (strcmp(line, "key") == 0) {
+            /* One key for each line (spec/design.md, "Keys as built"). */
+            size_t have = strlen(b->keys), add = strlen(eq + 1);
+            if (add == 0 || strchr(eq + 1, ',') != NULL || have + add + 2 >= sizeof b->keys) {
                 errno = EINVAL;
                 return MQ_ERR;
             }
-            strcpy(b->keys, eq + 1);
+            if (have > 0)
+                b->keys[have++] = ',';
+            memcpy(b->keys + have, eq + 1, add + 1);
+        } else if (strcmp(line, "keys") == 0) {
+            errno = EINVAL;     /* the old form: a list in one line; now key= lines */
+            return MQ_ERR;
         } else if (strcmp(line, "types") == 0) {
             if (strlen(eq + 1) >= sizeof b->types) {
                 errno = EINVAL;

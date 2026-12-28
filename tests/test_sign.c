@@ -31,7 +31,16 @@ static mq_box *signed_box(const char *name, const char *keys, const char *extra)
         exit(2);
     mq_close(b);
     snprintf(p, sizeof p, "%s/%s/box.conf", root, name);
-    snprintf(conf, sizeof conf, "signatures=yes\nkeys=%s\n%s", keys, extra);
+    {
+        /* keys: comma-separated here; box.conf has one key= line each. */
+        char list[400], *k;
+        size_t n = 0;
+        snprintf(list, sizeof list, "%s", keys);
+        n += (size_t)snprintf(conf + n, sizeof conf - n, "signatures=yes\n");
+        for (k = strtok(list, ", "); k != NULL; k = strtok(NULL, ", "))
+            n += (size_t)snprintf(conf + n, sizeof conf - n, "key=%s\n", k);
+        snprintf(conf + n, sizeof conf - n, "%s", extra);
+    }
     write_text(p, conf);
     if (mq_open(root, name, 0, &b) != MQ_OK)
         exit(2);
@@ -117,13 +126,13 @@ static void keys_v110_v115(const char *s1, const char *p1, const char *s2, const
     free(m);
     mq_close(b);
 
-    /* V-113: the key goes out of keys= while its message waits. */
+    /* V-113: the key goes out of box.conf while its message waits. */
     b = signed_box("revoke", p1, "");
     mq_sign(s1, "From: mq://local/sender\n\nqueued\n", 32, &m, &l);
     rc = mq_deliver(b, m, l, NULL, 0);
     free(m);
     mq_close(b);
-    snprintf(conf, sizeof conf, "signatures=yes\nkeys=%s\n", p2);
+    snprintf(conf, sizeof conf, "signatures=yes\nkey=%s\n", p2);
     write_conf("revoke", conf);
     mq_open(root, "revoke", 0, &b);
     ok(rc == MQ_OK && mq_take(b, path, sizeof path) == MQ_EMPTY,
@@ -252,7 +261,7 @@ int main(void)
     b = signed_box("two", keys, "message_limit=1\n");
     mq_sign(s1, "\nfirst\n", 7, &m3, &l3);
     ok(deliver(b, m2, l2) == MQ_OK && deliver(b, m3, l3) == MQ_EBUSY,
-       "signatures: each key of keys= is good; the message limit still gives MQ_EBUSY");
+       "signatures: each key= line is good; the message limit still gives MQ_EBUSY");
     {
         char path[4096];
         mq_take(b, path, sizeof path);
@@ -262,6 +271,15 @@ int main(void)
     mq_close(b);
 
     ok(mq_sign(s1, m1, l1, &bad, &l3) == MQ_EREFUSED, "mq_sign: a message with a Signature is refused");
+    {
+        /* The old one-line list is refused at the open, so no box runs with no keys. */
+        char p[4096];
+        mq_box *old;
+        mq_close(signed_box("oldform", p1, ""));
+        snprintf(p, sizeof p, "%s/oldform/box.conf", root);
+        write_text(p, "signatures=yes\nkeys=x,y\n");
+        ok(mq_open(root, "oldform", 0, &old) == MQ_ERR && errno == EINVAL, "box.conf: keys= (the old form) is refused");
+    }
     ok(mq_sign("not a key", "\nx\n", 3, &bad, &l3) == MQ_EREFUSED, "mq_sign: a bad secret key is refused");
 
     keys_v110_v115(s1, p1, s2, p2);
