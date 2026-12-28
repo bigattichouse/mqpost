@@ -114,5 +114,4 @@ transport. On two machines, A ("laptop") and B ("far"):
 ## 4. Open in the design
 
 - Restart strategies of OTP past the breaker (one_for_all, rest_for_one).
-- A signed message that the courier moves keeps its signature, but an
-  outbox does not check it. Decide if an outbox must check signatures.
+- (Decided 2026-12-28: an outbox checks signatures, REQ-140 to REQ-142.)

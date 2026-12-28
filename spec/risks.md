@@ -73,6 +73,7 @@ to the design.
 |---|---|---|---|
 | A false sender | An action from an attacker | Ed25519 signatures, listed keys only, checked before `new/` and again at a take | REQ-061, REQ-113 |
 | A peer uses its SSH key for more than delivery | A shell on the receiver | `restrict,command="mqmail receive --peer NAME"` in authorized_keys | design.md, Courier |
+| A message with a bad or false signature leaves the machine | Work and trust lost on the other host; a forger uses this host | The outbox checks each signature with its keys, at the send and at the take; no key: refused | REQ-140 to REQ-142 |
 | A receiver passes messages on to other hosts (relay) | mqmail is used to attack third parties | `receive` refuses a To of another host or of an outbox | REQ-106 |
 | A host is off for a long time | The outbox fills the disk | The limits of the outbox, and `max_age` 5 days, then `dead/` | REQ-100, REQ-083 |
 | A recorded transport is decrypted later (quantum) | Messages leak | SSH with the hybrid PQ key exchange (OpenSSH 9.0 or later) | design.md, Courier |

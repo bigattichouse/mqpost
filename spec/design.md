@@ -249,6 +249,15 @@ keys listed in `box.conf` before it is in `new/`.
   `far = ssh -T -o BatchMode=yes mq@far.example mqmail receive`. A new
   transport (TLS, NNCP, a USB stick) is a new command, not a change to
   mqmail. The `time_limit` of the outbox stops a transport that hangs.
+- **Signed messages that leave** (REQ-140 to REQ-142; decision
+  2026-12-28): an outbox checks the signature of each signed message, at
+  the send and again when the courier takes it. Its keys are the `key =
+  ALG:BASE64[@YYYY-MM-DD]` lines of `hosts.conf` (the keys that may sign
+  a message that leaves this machine, for each outbox) and the `key=`
+  lines of its own box.conf (for one host). With no key, a signed
+  message is refused: a signature that mqmail can not check is not a good
+  one. A message with no signature (a bounce, a plain send) passes; the
+  other host decides about it.
 - **The names of this machine:** `local = NAME...` in `hosts.conf` lists
   the names that other hosts use for this one (besides `local`,
   `localhost`, and the host name). A message that leaves gets the first

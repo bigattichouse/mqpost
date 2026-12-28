@@ -112,6 +112,37 @@ done
 [ "$codes" = 00000000005 ]
 ok $? "V-133 quota: a quota of 10 a minute; the eleventh signed message gets exit code 5 ($codes)"
 
+# V-141, V-140, V-142: an outbox checks signatures with its keys.
+printf 'far3 = %s 0 %s\n' "$FAKE" "$T/ran" >> "$A/hosts.conf"
+signed() { printf 'To: mq://far3/x\nFrom: mq://near/me\n\n%s\n' "$1" | a sign "$2"; }
+signed "no key yet" "$T/key" | a send --raw mq://far3/x > /dev/null 2>&1
+c1=$?
+echo plain | a send mq://far3/x > /dev/null 2>&1
+c2=$?
+[ "$c1" = 3 ] && [ "$c2" = 0 ]
+ok $? "V-141 outbox-no-key: a signed message is refused with no key (3); one with no signature is not (0) ($c1, $c2)"
+rm -f "$A/out.far3/new/"*
+echo "key = $pub" >> "$A/hosts.conf"
+a keygen "$T/other" > /dev/null
+signed good "$T/key" | a send --raw mq://far3/x > /dev/null 2>&1
+c1=$?
+signed tampered "$T/key" | sed 's/^tampered$/tamperex/' | a send --raw mq://far3/x > /dev/null 2>&1
+c2=$?
+signed "other key" "$T/other" | a send --raw mq://far3/x > /dev/null 2>&1
+c3=$?
+[ "$c1" = 0 ] && [ "$(count "$A/out.far3/new")" = 1 ]
+ok $? "V-140 outbox-check: the message signed by the key of hosts.conf is in the outbox"
+[ "$c2" = 3 ] && [ "$c3" = 3 ]
+ok $? "V-140 outbox-check: exit code 3 for a bad signature and for another key ($c2, $c3)"
+grep -v '^key = ' "$A/hosts.conf" > "$T/hc" && cat "$T/hc" > "$A/hosts.conf"
+a courier far3 --once 2> /dev/null
+[ ! -e "$T/ran" ] && [ "$(count "$A/out.far3/dead")" = 1 ] && [ "$(count "$A/out.far3/new")" = 0 ]
+ok $? "V-142 outbox-revoke: with the key gone, no transport runs and the message is in dead"
+echo "key = $pub" >> "$A/hosts.conf"
+echo x | a send mq://key/x > /dev/null 2>&1
+[ $? = 3 ]
+ok $? "outbox: the host name key is refused (a word of hosts.conf)"
+
 # V-118 envelope: a signed message and its signature, across hosts.
 b count sbox > /dev/null
 printf 'signatures=yes\nkey=%s\n' "$pub" > "$B/sbox/box.conf"

@@ -419,6 +419,7 @@ void mq_close(mq_box *box)
 }
 
 static int resolve_root(const char *root, int flags, char *buf, size_t len, const char **out);
+static void conf_keys(const char *root, char *keys, size_t len);
 
 int mq_open(const char *root, const char *name, int flags, mq_box **out)
 {
@@ -511,6 +512,8 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     }
     if ((rc = read_conf(b)) != MQ_OK)
         goto fail;
+    if (b->outbox)
+        conf_keys(root, b->keys, sizeof b->keys);       /* REQ-140 */
     if (b->signatures && (rc = open_dir(b->dirfd, "got", &b->got_fd)) != MQ_OK)
         goto fail;
     if (b->quota > 0 && (rc = open_dir(b->dirfd, "quota", &b->quota_fd)) != MQ_OK)
@@ -568,6 +571,44 @@ static int conf_local_names(const char *root, char *out, size_t len)
     }
     fclose(f);
     return out[0] != '\0';
+}
+
+/* REQ-140: the "key = ..." lines of ROOT/hosts.conf, the keys that may
+ * sign a message that leaves this machine, added to keys (comma-joined). */
+static void conf_keys(const char *root, char *keys, size_t len)
+{
+    char path[MQ_PATH_MAX + 16], line[8192];
+    FILE *f;
+
+    if (root == NULL || (size_t)snprintf(path, sizeof path, "%s/hosts.conf", root) >= sizeof path ||
+        (f = fopen(path, "r")) == NULL)
+        return;
+    while (fgets(line, sizeof line, f) != NULL) {
+        char *p = line, *v, *end;
+        size_t have, add;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (strncmp(p, "key", 3) != 0)
+            continue;
+        v = p + 3;
+        while (*v == ' ' || *v == '\t')
+            v++;
+        if (*v++ != '=')
+            continue;
+        while (*v == ' ' || *v == '\t')
+            v++;
+        end = v + strlen(v);
+        while (end > v && (end[-1] == '\n' || end[-1] == '\r' || end[-1] == ' ' || end[-1] == '\t'))
+            *--end = '\0';
+        have = strlen(keys);
+        add = strlen(v);
+        if (add == 0 || strchr(v, ',') != NULL || strchr(v, '#') != NULL || have + add + 2 >= len)
+            continue;
+        if (have > 0)
+            keys[have++] = ',';
+        memcpy(keys + have, v, add + 1);
+    }
+    fclose(f);
 }
 
 static int is_local(const char *root, const char *host)
@@ -635,6 +676,8 @@ int mq_open_address(const char *root, const char *uri, int flags, mq_box **out)
     if (!is_local(root, a.host)) {
         /* REQ-100: the outbox of that host; the To header keeps the address. */
         char name[128];
+        if (strcmp(a.host, "key") == 0)
+            return MQ_EREFUSED;         /* "key" is a word of hosts.conf, not a host */
         if ((size_t)snprintf(name, sizeof name, "out.%s", a.host) >= sizeof name)
             return MQ_EREFUSED;
         if ((rc = mq_open(root, name, flags, out)) != MQ_OK)
@@ -1147,6 +1190,10 @@ static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *
      * Message-ID already. */
     if (sig != NULL && (mq__find(&m, "Date") == NULL || mq__find(&m, "Message-ID") == NULL))
         return MQ_EREFUSED;
+    /* REQ-140, REQ-141: a signed message leaves only with a good signature
+     * by a key of the outbox; with no key, no signature is good. */
+    if (sig != NULL && box->outbox && mq__verify(box->keys, msg, len, sig, slen, NULL) != 0)
+        return MQ_EREFUSED;
     if (box->signatures) {
         /* REQ-061: a good signature from a listed key, on a message that
          * needs no header from mqmail. REQ-094: a Message-ID that the
@@ -1562,6 +1609,22 @@ static int give_claimed(mq_box *box, const char *name, time_t now)
         free(buf);
         dead_letter(box, F_CUR, name, name, "unreadable");
         return 0;
+    }
+    /* REQ-142: in an outbox, a signed message (one with a signature file)
+     * leaves only if a key of now is good for it. */
+    if (box->outbox && !box->signatures) {
+        char *sig;
+        size_t slen;
+        int src = read_sig(box, buf, len, &sig, &slen);
+        if (src == MQ_OK) {
+            int good = mq__verify(box->keys, buf, len, sig, slen, NULL) == 0;
+            free(sig);
+            if (!good) {
+                free(buf);
+                dead_letter(box, F_CUR, name, name, "the key is not a key of the outbox now");
+                return 0;
+            }
+        }
     }
     /* REQ-113: the keys of now; a removed or old key stops the message. */
     if (box->signatures && !stored_sig_ok(box, buf, len)) {

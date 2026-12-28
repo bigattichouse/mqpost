@@ -923,3 +923,38 @@ Requirement REQ-119 [unwanted]:
     When a sender sends the envelope.
     Expect the exit code 3 (exact) from the send.
 
+## Signed messages that leave
+
+Requirement REQ-140 [event]:
+  When an outbox gets a message with a signature, mqmail shall check the signature with the keys of the outbox.
+  Because a message with a bad signature must not leave the machine.
+  Level: system.
+
+  Verify V-140 outbox-check:
+    Given an outbox whose keys are one key in hosts.conf.
+    When a sender sends a message signed by that key, a message with a bad signature, and a message signed by another key.
+    Expect only the first message in the folder new of the outbox.
+    Expect the exit code 3 (exact) from each of the other sends.
+
+Requirement REQ-141 [unwanted]:
+  If an outbox has no key, then mqmail shall refuse each message with a signature for that outbox.
+  Because a signature that mqmail can not check must not pass as a good one.
+  Level: system.
+
+  Verify V-141 outbox-no-key:
+    Given an outbox with no key in hosts.conf and no key in its box.conf.
+    When a sender sends a signed message to the outbox.
+    Expect the exit code 3 (exact) from the send.
+    Expect the exit code 0 (exact) from the send of a message with no signature.
+
+Requirement REQ-142 [event]:
+  When the courier takes a signed message whose key the outbox no longer has, mqmail shall move the message into dead.
+  Because a removed key must also stop the messages that wait in an outbox.
+  Level: system.
+
+  Verify V-142 outbox-revoke:
+    Given a signed message in an outbox, and a hosts.conf with no key after the send.
+    When the courier runs.
+    Expect no call of the transport.
+    Expect the message in the folder dead of the outbox.
+

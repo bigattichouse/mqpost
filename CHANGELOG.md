@@ -6,6 +6,12 @@ All important changes to mqmail are in this file. The format is
 
 ## [Unreleased]
 
+### Added
+
+- An outbox checks the signature of each signed message, at the send
+  and when the courier takes it, with the `key =` lines of hosts.conf
+  (REQ-140 to REQ-142). With no key, a signed message is refused.
+
 ## [0.1.0] - 2026-12-28
 
 The first version: each requirement in spec/requirements.req has code

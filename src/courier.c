@@ -79,8 +79,9 @@ static int transport_of(const char *root, const char *host, char *line, size_t l
         while (end > p && (end[-1] == ' ' || end[-1] == '\t'))
             end--;
         hl = (size_t)(end - p);
-        if (hl != strlen(host) || memcmp(p, host, hl) != 0)
-            continue;
+        if (hl != strlen(host) || memcmp(p, host, hl) != 0 ||
+            strcmp(host, "local") == 0 || strcmp(host, "key") == 0)
+            continue;                   /* words of hosts.conf, not hosts */
         for (p = eq + 1; *p && n < MAX_ARGS; ) {
             while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
                 *p++ = '\0';

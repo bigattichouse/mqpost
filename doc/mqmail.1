@@ -358,7 +358,14 @@ For a function: the first cooldown of its breaker (default 10).
 .nf
 local = far far.example.com
 laptop = ssh \-T \-o BatchMode=yes mq@laptop.example mqmail receive
+key = ed25519:BASE64
 .fi
+Each
+.B key =
+line is a key that may sign a message that leaves this machine: an
+outbox refuses a signed message that none of them signed (and, with no
+.B key =
+line, each signed message).
 Use OpenSSH 9.0 or later: its key exchange is post-quantum
 .RB ( sntrup761x25519 ;
 .B mlkem768x25519

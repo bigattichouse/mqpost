@@ -1,5 +1,6 @@
 #!/bin/sh
 # A stand-in transport for the courier tests: it reads the message and
-# exits with the code in $1.
+# exits with the code in $1. With $2, it makes that file (a mark that it ran).
 cat > /dev/null
+[ -n "$2" ] && : > "$2"
 exit "$1"

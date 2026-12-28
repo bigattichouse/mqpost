@@ -33,6 +33,7 @@ dispatcher needs a WASI runtime (`iwasm`).
 # on laptop: ROOT/hosts.conf
 local = laptop
 far = ssh -T -o BatchMode=yes mq@far.example mqmail receive
+key = ed25519:...      # may sign messages that leave (mqmail keygen)
 # on far: ~mq/.ssh/authorized_keys
 restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...
 
