@@ -27,4 +27,5 @@ printf '2\n3\n' | mqbox send mq://local/math/add/2 --reply-to mq://local/me
 
 - `spec/requirements.req` — requirements and tests (BluePrint format)
 - `spec/design.md` — the design and its decisions
+- `spec/risks.md` — the risks and their mitigations
 - `include/mqbox.h` — the draft C API

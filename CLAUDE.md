@@ -8,9 +8,12 @@ arity, as in Erlang). Read these first, in order:
    (BluePrint format, EARS, Simplified Technical English).
 2. `spec/design.md` — the design and the decisions; **Open** items are not
    decided yet: ask the owner.
-3. `spec/blueprint-prompt.md` and `spec/blueprint-specification.md` — how
+3. `spec/risks.md` — the risks (restarts, stale messages, poison pills,
+   memory safety, files, functions, other machines) and the requirement
+   that tests each mitigation. Keep it current with each change.
+4. `spec/blueprint-prompt.md` and `spec/blueprint-specification.md` — how
    specs, tests, and code go together here.
-4. `include/mqbox.h` — the draft C API.
+5. `include/mqbox.h` — the draft C API.
 
 ## How to work
 

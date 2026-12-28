@@ -363,3 +363,165 @@ Requirement REQ-071 [ubiquitous]:
     Given the source of mqbox.
     When the build runs with -std=c99, -D_POSIX_C_SOURCE=200809L, and -Werror.
     Expect a build with no errors.
+
+## Risks and their mitigations
+
+*spec/risks.md lists the risks. The requirements below are the
+mitigations that the requirements above do not already give.*
+
+Requirement REQ-080 [event]:
+  When mqbox takes a message from the folder cur, mqbox shall add one to the try count of the message.
+  Because a message that crashes the receiver must not come back without end after each restart.
+  Level: system.
+
+  Verify V-080 crash-counts-a-try:
+    Given a message with a try count of 0 (exact) in the folder cur, after a crash of its receiver.
+    When a new receiver takes the message.
+    Expect a try count of 1 (exact) on the message.
+
+Requirement REQ-081 [event]:
+  When mqbox opens a mailbox, mqbox shall remove each file in the folder tmp that is older than 36 h.
+  Because a send that a crash stopped leaves a file in tmp that no process finishes.
+  Level: system.
+
+  Verify V-081 tmp-cleanup:
+    Given a mailbox with one file in tmp that is 37 h old and one file in tmp that is 1 h old.
+    When a receiver opens the mailbox.
+    Expect no file in tmp that is older than 36 h (exact).
+    Expect the file in tmp that is newer than 36 h (exact).
+
+Requirement REQ-082 [event]:
+  When a receiver takes a message whose Message-ID is in the folder done, mqbox shall finish the message without a delivery.
+  Because at-least-once delivery can give one message two times.
+  Level: system.
+
+  Verify V-082 duplicate-drop:
+    Given a mailbox with a message in the folder done and a copy of that message in the folder new.
+    When a receiver takes from the mailbox.
+    Expect no delivery of the copy.
+    Expect the copy in the folder done.
+
+Requirement REQ-083 [event]:
+  When a message is older than the maximum age of its mailbox, mqbox shall move the message into the folder dead.
+  Because a stale message can start an action that is no longer right.
+  Level: system.
+
+  Verify V-083 max-age:
+    Given a mailbox with a maximum age of 60 s (exact) and a message that is 61 s old.
+    When a receiver takes from the mailbox.
+    Expect the message in the folder dead.
+    Expect a bounce to the sender of the message.
+
+Requirement REQ-084 [unwanted]:
+  If a header line is longer than 998 bytes, then mqbox shall refuse the message.
+  Because a parser with a fixed buffer must never write past its end.
+  Level: system.
+
+  Verify V-084 long-header:
+    Given a message with a header line of 999 bytes (exact).
+    When a sender sends the message.
+    Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-085 [unwanted]:
+  If a message has more than 32 header lines, then mqbox shall refuse the message.
+  Because a message with many headers can use much memory in the parser.
+  Level: system.
+
+  Verify V-085 header-count:
+    Given a message with 33 (exact) header lines.
+    When a sender sends the message.
+    Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-086 [ubiquitous]:
+  The message parser of mqbox shall stay inside the bounds of its buffers for each input.
+  Because a message comes from a sender that the receiver does not control.
+  Level: system.
+
+  Verify V-086 parser-fuzz:
+    Given the message parser built with AddressSanitizer and UndefinedBehaviorSanitizer.
+    When a fuzzer gives the parser 1000000 (exact) random and changed messages.
+    Expect no report from the sanitizers.
+    Expect no crash.
+
+Requirement REQ-087 [unwanted]:
+  If a header value from a sender has a carriage return or a line feed, then mqbox shall refuse the message.
+  Because a line break in a value can add a false header to the message.
+  Level: system.
+
+  Verify V-087 header-injection:
+    Given a C program that sends a Type value with a line feed in it.
+    When the program calls mq_send.
+    Expect the result MQ_EREFUSED (exact).
+
+Requirement REQ-088 [unwanted]:
+  If the disk is full during a send, then mqbox shall remove the part of the message in tmp.
+  Because a full disk must not leave a part of a message that a receiver can find.
+  Level: system.
+
+  Verify V-088 disk-full:
+    Given a mailbox on a file system with 4 KiB (exact) of free space.
+    When a sender sends a message of 64 KiB (exact).
+    Expect the exit code 1 (exact) from the send.
+    Expect no file in tmp.
+    Expect no file in new.
+
+Requirement REQ-089 [unwanted]:
+  If a mailbox has more messages than its message limit, then mqbox shall refuse a new message for that mailbox.
+  Because a flood of messages must not fill the disk.
+  Level: system.
+
+  Verify V-089 message-limit:
+    Given a mailbox with a message limit of 100 (exact) and 100 (exact) messages in new.
+    When a sender sends one more message.
+    Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-090 [event]:
+  When the clock of the system goes back, mqbox shall keep the order of sending for the messages of one sender.
+  Because a clock step after a restart must not change the order of the queue.
+  Level: system.
+
+  Verify V-090 clock-step:
+    Given a sender that sends one message, and then a clock that goes back 60 s (exact).
+    When the sender sends a second message and a receiver takes two messages.
+    Expect the first message before the second message.
+
+Requirement REQ-091 [ubiquitous]:
+  mqbox shall open each file of a mailbox relative to a descriptor of the mailbox folder, with no link following.
+  Because a check of a path and a later open of the same path can see two different files.
+  Level: system.
+
+  Verify V-091 no-race:
+    Given a process that swaps the folder new of a mailbox for a symbolic link 10000 (exact) times.
+    When a sender sends 10000 (exact) messages at the same time.
+    Expect no message outside the mailbox.
+
+Requirement REQ-092 [unwanted]:
+  If another user owns the root of the ephemeral mailboxes, or its mode is not 0700, then mqbox shall refuse it.
+  Because another user can make that directory first, in a shared temporary directory.
+  Level: system.
+
+  Verify V-092 ephemeral-owner:
+    Given a directory $TMPDIR/mqbox-UID that another user made with the mode 0777.
+    When the user sends to an ephemeral mailbox.
+    Expect the exit code 4 (exact) from the send.
+
+Requirement REQ-093 [ubiquitous]:
+  The dispatcher shall give each function a memory limit.
+  Because one function must not use all the memory of the machine.
+  Level: system.
+
+  Verify V-093 memory-limit:
+    Given a function that asks for 2 GiB (exact) of memory and a memory limit of 64 MiB (exact).
+    When the dispatcher runs the function.
+    Expect a failure of the function.
+    Expect a try count of 1 (exact) on the message.
+
+Requirement REQ-094 [unwanted]:
+  If a signed message has a Message-ID that the mailbox already got, then mqbox shall refuse the message.
+  Because an attacker can send a copy of a good signed message again.
+  Level: system.
+
+  Verify V-094 replay:
+    Given a mailbox that requires signatures and a signed message that the mailbox got before.
+    When a sender sends the same message again.
+    Expect the exit code 3 (exact) from the send.
