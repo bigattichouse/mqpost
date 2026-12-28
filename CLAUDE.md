@@ -36,3 +36,5 @@ make          # mqmail and libmqmail.a
 make test     # the tests (TAP)
 make lint     # the spec: ears, ears-lint, ste-lint
 ```
+
+`make lint` needs an `ears` binary on the PATH, or `make lint EARS=/path/to/ears`.

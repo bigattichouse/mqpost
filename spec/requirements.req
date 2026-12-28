@@ -8,15 +8,19 @@ mailbox of its own. A URI names each mailbox and each function, with the
 number of arguments that the function takes (its arity), as in Erlang.
 spec/design.md has the design and the decisions.*
 
-**Status.** None of this exists yet. The tests are the target. Each Verify
-block becomes a test in tests/.
+**Status.** The tests are the target. Each Verify block becomes a test in
+tests/. The mailbox core, the parser, the addresses, watch, bounces, the
+duplicate check, and the dispatcher have tests and code. The dispatcher
+tests use a stand-in runtime. V-052 (in part) and V-093 need a WASI
+runtime, and V-061 and V-094 need Monocypher: they have no full test yet.
+The build tests V-071.
 
 ## Glossary
 
 ```blueprint
 Glossary Mqmail {
   names: [mailbox, message, sender, receiver, function, dispatcher, header, body,
-          root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, mqmail],
+          root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, lease, mqmail],
   verbs: [send, take, finish, return, bounce, run, watch, refuse, create, remove, check],
   definitions: {
     "mailbox": "A directory with the folders tmp, new, cur, and done",
@@ -31,6 +35,7 @@ Glossary Mqmail {
     "return": "To move a taken message back into the new folder, for one more try",
     "bounce": "A message that tells the sender that its message was not delivered",
     "dead letter": "A message that failed too many times, in the folder dead",
+    "lease": "The time for which a taken message belongs to its receiver only",
     "function": "A WebAssembly module that handles the messages of one address",
     "dispatcher": "The program that takes messages and runs the function of each message"
   }
@@ -172,12 +177,13 @@ Requirement REQ-022 [event]:
     Expect no message in the folder cur.
 
 Requirement REQ-023 [event]:
-  When mqmail starts to take from a mailbox, mqmail shall give the messages in the folder cur before the messages in the folder new.
+  When a receiver takes from a mailbox, mqmail shall give a message in cur with an ended lease before the messages in new.
   Because a message that a receiver took before a crash must get one more try.
   Level: system.
 
   Verify V-023 crash-recovery:
-    Given a mailbox with one message in the folder cur and one message in the folder new.
+    Given a mailbox with a lease of 300 s (exact).
+    Given one message in the folder cur that a receiver took 301 s (exact) before, and one message in the folder new.
     When a new receiver takes one message.
     Expect the message from the folder cur.
 
@@ -525,3 +531,14 @@ Requirement REQ-094 [unwanted]:
     Given a mailbox that requires signatures and a signed message that the mailbox got before.
     When a sender sends the same message again.
     Expect the exit code 3 (exact) from the send.
+
+Requirement REQ-095 [ubiquitous]:
+  mqmail shall give a message in the folder cur to no other receiver before its lease ends.
+  Because a receiver that is alive must handle its message alone.
+  Level: system.
+
+  Verify V-095 lease-held:
+    Given a mailbox with a lease of 300 s (exact) and no message in the folder new.
+    Given one message in the folder cur that a receiver took 1 s (exact) before.
+    When a second receiver takes from the mailbox.
+    Expect no message for the second receiver.

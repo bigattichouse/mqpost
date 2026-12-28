@@ -11,7 +11,9 @@ to the design.
 |---|---|---|---|
 | Power fails during a send | A part of a message | Write into `tmp/`, fsync, rename into `new/`, fsync the folder: a message is in `new/` whole or not at all | REQ-004, REQ-010 |
 | A send stops in `tmp/` (crash) | Files pile up in `tmp/` | Remove `tmp/` files older than 36 h when a mailbox opens (the Maildir rule) | REQ-081 |
-| A receiver crashes while it handles a message | The message is lost | It stays in `cur/` and is taken again first | REQ-023 |
+| A receiver crashes while it handles a message | The message is lost | It stays in `cur/` and is taken again first, after its lease | REQ-023 |
+| A second receiver takes a message that a live receiver still handles | An action runs two times | A message in `cur/` is held until its lease ends | REQ-095 |
+| A handler runs longer than the lease | The message is given a second time | The lease is set per mailbox; the copy is dropped at `done/` | REQ-082 |
 | A message crashes its receiver each time (a poison pill) | A crash loop after each restart | A take from `cur/` counts as a try; over the try limit, into `dead/` | REQ-080, REQ-024, REQ-025 |
 | A retry delivers a message two times | An action runs two times | `Message-ID` in `done/` is checked on take; handlers are idempotent where they can be | REQ-082, REQ-011 |
 | The clock steps back (NTP after a restart, a dead RTC battery) | The queue order changes | A name is at least one past the newest name in the mailbox | REQ-090 |
@@ -24,6 +26,7 @@ to the design.
 | A message vanishes | The sender waits for ever | Every failure ends in `dead/` and a bounce; nothing is deleted without `done/` or `dead/` | REQ-025, REQ-026 |
 | A flood of messages | The disk fills | A message limit and a size limit per mailbox | REQ-013, REQ-089 |
 | The disk fills during a send | A part of a message | The part in `tmp/` is removed; the send fails | REQ-088 |
+| A duplicate is found only while `done/` keeps its ID | A copy after a clean is delivered again | The ID index is removed with the old messages; handlers are idempotent where they can be | REQ-082 |
 | `done/` grows without end | The disk fills slowly | `mqmail clean --older-than`; **accepted** for now: the owner runs it (a cron line in the README) | — |
 
 ## Parsing and memory safety
@@ -53,7 +56,8 @@ to the design.
 | Risk | Effect | Mitigation | Requirement |
 |---|---|---|---|
 | A function loops for ever | The dispatcher hangs | A time limit; the message returns | REQ-053, REQ-054 |
-| A function asks for much memory | The machine runs out | A memory limit per function | REQ-093 |
+| A function asks for much memory | The machine runs out | A memory limit per function (**not built yet**: see design.md) | REQ-093 |
+| A function writes a very large result | The dispatcher uses much memory | A result of 1 MiB or more is a failure | design.md, As built |
 | A function reads other data | Data of another service leaks | One data folder per service, no sockets, no environment | REQ-052 |
 | A function fails three times in a short time | A loop of failures | The function pauses, a message to the `mqmail` mailbox | design.md, Supervision |
 | A bug in the WASI runtime | Escape from the sandbox | **Accepted, with care:** a maintained runtime (WAMR), one process per message, the runtime's own limits; update it | — |

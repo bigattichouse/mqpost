@@ -1,0 +1,48 @@
+# Changelog
+
+All important changes to mqmail are in this file. The format is
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and mqmail uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- The specification: requirements, design, risks, and a draft C API.
+- REQ-095 and the lease: a message in cur belongs to its receiver until
+  its lease ends. The default lease is 300 s.
+- The keys lease, message_limit, and max_age in box.conf.
+- A note in the design: a bridge to AMQP is possible later. It is not
+  planned for the first version.
+
+- The mailbox core in C: send, take, finish, and return, with leases,
+  try counts, the folder dead, size and message limits, and the cleanup
+  of tmp. The library is libmqmail.a.
+- The parser of messages, with a closed header set and limits on lines
+  and headers. A fuzzer tests it with the sanitizers.
+- The parser of addresses.
+- The command mqmail: send, take, finish, return, count, show, header,
+  and body.
+- mq_deliver and `mqmail send --raw`: send a whole message as it is.
+- Tests in TAP for each Verify block of the core.
+- Watch: inotify on Linux, kqueue on the BSDs and macOS, and a poll each
+  1 s with `-DMQ_POLL_ONLY` or with neither. The command `mqmail watch`.
+- mq_open_address and the arity check for functions.
+- Bounces: a message that goes to dead (expired, too old, or too many
+  tries) sends a bounce to its Reply-To or its From.
+- The duplicate check: a take finishes a copy of a message in done
+  without a delivery.
+- mq_clean and `mqmail clean`; mq_peek.
+- The dispatcher: mq_dispatch and `mqmail dispatch [-j N] [--once]
+  [--runtime PATH]`. It runs each function with an external WASI runtime,
+  sends the result to Reply-To, stops a run at its time limit, and pauses
+  a function after 3 failures in 60 s.
+- The keys time_limit and memory_limit in box.conf. The dispatcher does
+  not enforce memory_limit yet.
+
+### Changed
+
+- REQ-023: a take gives a message in cur only after its lease ends, so
+  that a second receiver does not take a message that a live receiver
+  handles.
+- `make CFLAGS=...` keeps the required flags of REQ-071.

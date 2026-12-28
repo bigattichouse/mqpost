@@ -34,20 +34,65 @@ $TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
 
 - **Send:** write `tmp/NAME`, `fsync` it (durable mailboxes), `rename` into
   `new/NAME`, `fsync` the folder `new/` (REQ-004, REQ-010).
-- **Take:** list `cur/` first (a crash left it there, REQ-023), else the
-  oldest in `new/`; `rename` from `new/` into `cur/`. Two receivers can race
-  for one file: `rename` succeeds for one of them only, and the other tries
-  the next file (REQ-021).
+- **Take:** list `cur/` first for a message whose lease has ended (a crash
+  left it there, REQ-023), else the oldest in `new/`; `rename` from `new/`
+  into `cur/`. Two receivers can race for one file: `rename` succeeds for
+  one of them only, and the other tries the next file (REQ-021).
+- **Lease** (decision, 2026-12-27): a take sets the mtime of the file in
+  `cur/` to now. A message in `cur/` belongs to its receiver until the
+  lease ends (`lease=` in box.conf, default 300 s; REQ-095); after that,
+  a take may claim it again, and that take counts as a try (REQ-080). A
+  re-take renames the file within `cur/` (`T=` one higher) so that only
+  one receiver wins it. A PID or a lock can't do this: the command's
+  `take` exits as soon as it prints the path. A handler that runs longer
+  than the lease can see its message given to another receiver
+  (at-least-once; REQ-082).
 - **Finish:** `rename` from `cur/` into `done/` (REQ-022). `done/` is the
   log; a cleaner (`mqmail clean --older-than`) removes old entries.
 - **Return:** `rename` from `cur/` back into `new/` with the try count one
   higher (REQ-024); over the try limit, into `dead/` (REQ-025).
 
+### Decisions for the core (2026-12-27)
+
+- **A whole message as given:** `mq_deliver()` and `mqmail send --raw`
+  take headers and a body, for a courier and for the tests of the parser
+  (REQ-014, REQ-084, REQ-085). mqmail adds `Date:` and `Message-ID:` when
+  they are missing, and keeps them when they are there.
+- **The size limit** (REQ-013) counts the whole file, headers and body.
+- **A take from an empty mailbox** prints nothing and exits 0, as above.
+- **One handle, one thread:** the library keeps a per-process counter
+  for the names; it is not safe for threads.
+- **`signatures=yes`** makes `mq_open` fail (`ENOTSUP`) until REQ-061 is
+  built, so a mailbox is never less safe than its box.conf says.
+- **Watch** prints the path in `new/` of the oldest message and does not
+  claim it; `mqmail take` claims it. `mq_peek()` is the same in C.
+- **Functions:** `mq_open_address()` opens the mailbox of an address. For
+  a function, each send has exactly ARITY argument lines (else refused),
+  and mqmail adds `Args:`. `mq_deliver()` checks `Args:`, the arity, and
+  the lines of the body. `Date:` and `Expires:` must parse as dates.
+- **Checks at a take:** after the rename into `cur/`, mqmail reads the
+  headers. A Message-ID already in `done/` is finished with no delivery
+  (REQ-082); a message past `Expires:` (REQ-026) or older than `max_age`
+  by its `Date:` (REQ-083) goes to `dead/`. Each move to `dead/`, also
+  over the try limit, sends a bounce, but never for a bounce.
+- **The ID index:** `mq_finish` appends the Message-ID to
+  `done/.id.HASH` (a dot name, so not a message; the full ID decides, so
+  a hash collision never drops a message). `mqmail clean` removes old
+  index files with the old messages, so the duplicate check covers the
+  time that `done/` keeps.
+- **Tests that the machine limits:** V-088 uses `RLIMIT_FSIZE` (a short
+  write, `EFBIG`) in place of a full file system; V-092 tests the mode, not
+  another owner (that needs a second user).
+
 ### File names
 
-`SECONDS.MICROS.SEQ.PID.HOST,T=TRIES` — the first fields sort in send order
+`SECONDS.MICROS.SEQ.PID.HOST,T=TRIES` — SECONDS (10 digits), MICROS (6)
+and SEQ (6) have a fixed width, so a sort of the names is the send order
 (REQ-012); SEQ is a per-process counter, so two messages in one
-microsecond still sort and stay unique (REQ-011). The try count is in the
+microsecond still sort and stay unique (REQ-011). The Message-ID is
+`<SECONDS.MICROS.SEQ.PID.HOST@mqmail>`. A sender never uses a time at or
+before the newest name in `new/` and `cur/`, or its own last name: it
+steps one microsecond past it (REQ-090). The try count is in the
 name, so a return is one rename and the file never changes after it is in
 `new/`. (Maildir puts flags after `:2,`; a colon is not portable to every
 filesystem, so mqmail uses `,T=`.)
@@ -119,6 +164,28 @@ Supervision (as OTP): a function that fails three times in 60 s is
 paused, and a message goes to the `mqmail` mailbox. **Open:** restart
 strategies beyond that.
 
+**As built (2026-12-27):**
+
+- The call is `RUNTIME --dir=ROOT/data/SERVICE MODULE ARG...` by
+  `execve` with an empty environment, the data folder as the working
+  folder, stdin and stderr on `/dev/null`, and its own process group, so
+  that the time limit (`time_limit=` in the box.conf of the function,
+  default 10 s) kills each process of the run. The runtime is `iwasm`,
+  `--runtime PATH`, or `$MQMAIL_RUNTIME`.
+- The parent looks for function mailboxes (a name SERVICE.FUNCTION.ARITY
+  with a module) each 0.5 s and starts a worker for each one with a
+  message in `new/`, up to `-j N` (default 4). A worker handles its
+  messages in order and stops after 2 s with no message. `--once` stops
+  the dispatcher when no message waits.
+- A paused function stays paused until the dispatcher restarts.
+- A result of 1 MiB or more is a failure. A reply has
+  `Type: mqmail.reply` and is from the address of the function.
+- **Not done:** the memory limit (REQ-093). `memory_limit=` is read, but
+  the way to give it to the runtime depends on the runtime: `RLIMIT_AS`
+  breaks a runtime that reserves guard pages, so it waits for a test with
+  the real `iwasm`. The sandbox of the files (REQ-052) is the runtime's
+  `--dir`; it also waits for that test.
+
 ## Between machines
 
 Out of scope for the first version: mqmail works on one machine. A message
@@ -128,12 +195,21 @@ holds it until the other side is reachable, as UUCP and NNCP do. With
 signatures (REQ-061), the receiving side checks each message against the
 keys listed in `box.conf` before it is in `new/`.
 
+**Later, not now** (2026-12-27): a bridge to AMQP, so that mqmail
+mailboxes can speak to AMQP brokers and clients. Not designed and not
+planned for the first version; nothing in the core depends on it.
+
 ## box.conf
 
 ```
 durable=yes          # or no: ephemeral
 size_limit=65536     # bytes
 try_limit=5
+lease=300            # seconds a taken message belongs to its receiver
+time_limit=10        # for a function: seconds a run may take
+memory_limit=67108864  # for a function: bytes
+message_limit=0      # messages in new/ at most; 0: no limit
+max_age=0            # seconds; older messages go to dead/; 0: no limit
 signatures=no        # yes: only messages signed by a key in keys=
 keys=                # Ed25519 public keys, base64, comma-separated
 types=               # if set, the only Type: values accepted
@@ -142,13 +218,14 @@ types=               # if set, the only Type: values accepted
 ## The command and the library
 
 ```
-mqmail send ADDRESS [--type T] [--reply-to A] [--expires SECS] [--ephemeral] < body
+mqmail send ADDRESS [--type T] [--from A] [--reply-to A] [--in-reply-to ID]
+            [--expires SECS] [--ephemeral] [--raw] < body
 mqmail take BOX            prints the path of the claimed message (nothing: empty)
 mqmail finish PATH | return PATH
-mqmail watch BOX           waits for a message, prints its path, exits
+mqmail watch BOX [--timeout SECS]   waits for a message, prints its path in new/, exits
 mqmail count BOX | ls BOX | show PATH | header PATH NAME | body PATH
 mqmail dispatch [-j N]     runs the functions
-mqmail clean BOX --older-than SECS
+mqmail clean BOX --older-than SECS   prints the number removed
 ```
 
 Exit codes: 0 done, 1 error, 2 usage, 3 refused (size, headers, arity,
