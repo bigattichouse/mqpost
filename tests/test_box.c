@@ -590,6 +590,24 @@ static int real_clock(struct timespec *ts)
     return clock_gettime(CLOCK_REALTIME, ts);
 }
 
+static void test_existing(void)
+{
+    char p[4096];
+    struct stat st;
+    mq_box *b;
+    int rc;
+
+    rc = mq_open(root, "absent", MQ_EXISTING, &b);
+    snprintf(p, sizeof p, "%s/absent", root);
+    ok(rc == MQ_ERR && errno == ENOENT && stat(p, &st) != 0,
+       "MQ_EXISTING: no mailbox is made, and ENOENT");
+    mq_close(open_box("present"));
+    rc = mq_open(root, "present", MQ_EXISTING, &b);
+    ok(rc == MQ_OK, "MQ_EXISTING: a mailbox that is there opens");
+    if (rc == MQ_OK)
+        mq_close(b);
+}
+
 static void test_symlink(void)
 {
     char p[4096], q[4096];
@@ -676,6 +694,7 @@ int main(void)
     test_message_limit();
     test_clock_step();
     mq__clock = real_clock;
+    test_existing();
     test_symlink();
     test_race();
     remove_tree(root);

@@ -502,7 +502,7 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
 {
     char rootbuf[4096], rt[4096];
     fn_entry *fns;
-    struct sigaction sa;
+    struct sigaction sa, old_term, old_int;
     int n = 0, i, running = 0;
 
     if (root == NULL) {
@@ -523,8 +523,8 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_stop;
     sigemptyset(&sa.sa_mask);
-    sigaction(SIGTERM, &sa, NULL);
-    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, &old_term);
+    sigaction(SIGINT, &sa, &old_int);
     stopping = 0;
 
     for (;;) {
@@ -557,7 +557,7 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
                 fns[i].handle = NULL;
                 continue;
             }
-            if (mq__count_new(fns[i].handle) == 0)
+            if (mq__count_ready(fns[i].handle) == 0)
                 continue;
             pending = 1;
             if (running >= jobs)
@@ -586,5 +586,8 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
         mq_close(fns[i].handle);
     }
     free(fns);
+    /* The caller's handlers again: a library must not keep them. */
+    sigaction(SIGTERM, &old_term, NULL);
+    sigaction(SIGINT, &old_int, NULL);
     return MQ_OK;
 }

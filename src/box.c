@@ -410,7 +410,12 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
         free(b);
         return MQ_ERR;
     }
-    made = mkdirat(rootfd, name, 0700) == 0;
+    made = !(flags & MQ_EXISTING) && mkdirat(rootfd, name, 0700) == 0;
+    if ((flags & MQ_EXISTING) && faccessat(rootfd, name, F_OK, AT_EACCESS) != 0) {
+        close(rootfd);
+        free(b);
+        return MQ_ERR;          /* errno: ENOENT */
+    }
     rc = open_dir(rootfd, name, &b->dirfd);
     close(rootfd);
     if (rc != MQ_OK)
@@ -1244,6 +1249,7 @@ size_t mq__count_new(mq_box *box)
     return n;
 }
 
+
 int mq_peek(mq_box *box, char *path, size_t pathlen)
 {
     struct pick_ctx p;
@@ -1320,4 +1326,31 @@ long mq__time_limit(const mq_box *box)
 long mq__memory_limit(const mq_box *box)
 {
     return box->memory_limit;
+}
+
+static void ended_fn(void *ctx, const char *name)
+{
+    struct old_ctx *c = ctx;
+    struct stat st;
+
+    if (fstatat(c->fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+        st.st_mtime < c->before)
+        c->removed++;
+}
+
+/* new/, and the messages in cur/ whose lease has ended (REQ-023): what a
+ * take can give now. For the dispatcher, which must see a message that a
+ * crashed worker left in cur/. */
+size_t mq__count_ready(mq_box *box)
+{
+    struct timespec now;
+    struct old_ctx c;
+
+    if (mq__clock(&now) != 0)
+        return mq__count_new(box);
+    c.fd = box->fd[F_CUR];
+    c.before = now.tv_sec - box->lease + 1;     /* mtime <= now - lease */
+    c.removed = 0;
+    each_entry(box->fd[F_CUR], ended_fn, &c);
+    return mq__count_new(box) + (size_t)c.removed;
 }

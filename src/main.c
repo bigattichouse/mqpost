@@ -98,9 +98,9 @@ static int open_by_path(const char *path, mq_box **box)
     *slash = '\0';
     slash = strrchr(buf, '/');
     if (slash == NULL)
-        return mq_open(".", buf, 0, box);
+        return mq_open(".", buf, MQ_EXISTING, box);
     *slash = '\0';
-    return mq_open(buf[0] ? buf : "/", slash + 1, 0, box);
+    return mq_open(buf[0] ? buf : "/", slash + 1, MQ_EXISTING, box);
 }
 
 static int read_all(FILE *f, char **out, size_t *len)

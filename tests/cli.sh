@@ -155,6 +155,11 @@ printf '1\n2\n3\n' > "$IN"
 [ "$(code "$MQ" send --raw notes.add.2)" = 3 ] && [ "$(code "$MQ" send notes.add.2)" = 3 ]
 ok $? "V-097 arity-by-name: exit code 3 for three arguments to notes.add.2"
 
+# finish and return on a path that is not a message make no mailbox.
+[ "$(code "$MQ" finish "$ROOT/nobox/cur/x")" = 1 ] && [ ! -e "$ROOT/nobox" ] &&
+    [ "$(code "$MQ" return "$ROOT/nobox/cur/x")" = 1 ] && [ ! -e "$ROOT/nobox" ]
+ok $? "command: finish and return on a wrong path exit 1 and make no mailbox"
+
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
 if command -v strace > /dev/null 2>&1; then
     echo synced > "$IN"

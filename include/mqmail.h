@@ -19,7 +19,8 @@ enum {
 
 /* Flags for mq_open and mq_send. */
 enum {
-    MQ_EPHEMERAL = 1 << 0    /* $TMPDIR/mqmail-UID/, not fsynced */
+    MQ_EPHEMERAL = 1 << 0,   /* $TMPDIR/mqmail-UID/, not fsynced */
+    MQ_EXISTING = 1 << 1     /* mq_open: do not make the mailbox (ENOENT) */
 };
 
 /* A parsed address: mq://HOST/MAILBOX or mq://HOST/SERVICE/FUNCTION/ARITY. */

@@ -4,6 +4,7 @@
  * by `make test WASI_SDK=...`): V-050, V-052, V-053, V-054, V-093. The
  * stand-in modules are text, so their mailboxes have memory_limit=0. */
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -345,6 +346,32 @@ int main(void)
     unlink(path);                       /* not a function for the next tests */
 
     ok(mq_dispatch(root, "/no/such/runtime", 1, 1) == MQ_ERR, "dispatch: a missing runtime is an error");
+
+    {
+        struct sigaction now;
+        sigaction(SIGTERM, NULL, &now);
+        ok(now.sa_handler == SIG_DFL, "dispatch: the handler of SIGTERM is the caller's again after mq_dispatch");
+    }
+
+    /* A worker that crashed left its message in cur/: after the lease,
+     * the dispatcher runs it again, with one more try (REQ-023, REQ-080). */
+    {
+        struct timespec t[2];
+        char name[512];
+        b = function_box("mq://local/notes/add/2", NOLIMIT "lease=300\n");
+        call(b, "7\n8\n", "mq://local/crashout", NULL, 0);
+        mq_take(b, path, sizeof path);          /* the worker that crashes */
+        clock_gettime(CLOCK_REALTIME, &t[0]);
+        t[0].tv_sec -= 301;
+        t[1] = t[0];
+        utimensat(AT_FDCWD, path, t, 0);
+        mq_dispatch(root, runtime, 1, 1);
+        ok(reply_body("crashout", body, sizeof body, path, sizeof path) && strcmp(body, "15\n") == 0,
+           "dispatch: a message in cur after a crash is run again when its lease ends");
+        ok(only_in(root, "notes.add.2", "cur", name, sizeof name) == 0 && count_in(root, "notes.add.2", "cur") == 0,
+           "dispatch: nothing stays in cur after the run");
+        mq_close(b);
+    }
 
     daemon_mode();
     real_runtime();

@@ -55,6 +55,7 @@ All important changes to mqmail are in this file. The format is
   when a sender uses the name in place of the address.
 - `make install` and `make uninstall` (PREFIX, DESTDIR).
 - Tests for types=, for the dispatcher as a daemon (SIGTERM), and for -j.
+- The flag MQ_EXISTING for mq_open: open a mailbox only if it is there.
 
 ### Changed
 
@@ -64,3 +65,13 @@ All important changes to mqmail are in this file. The format is
 - `make CFLAGS=...` keeps the required flags of REQ-071.
 - The dispatcher opens each mailbox of a function one time, not each
   0.5 s.
+
+### Fixed
+
+- The dispatcher did not run again a message that a crashed worker left
+  in cur. Now it also starts a worker for a message in cur whose lease
+  ended.
+- mq_dispatch kept its signal handlers after it returned. Now it puts
+  back the handlers of the caller.
+- `mqmail finish` and `mqmail return` on a wrong path made a mailbox
+  there. Now they exit 1.
