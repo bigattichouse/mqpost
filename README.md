@@ -58,3 +58,12 @@ mqpost needs a local file system: `rename` on NFS is not atomic.
 - `spec/design.md` — the design and its decisions
 - `spec/risks.md` — the risks and their mitigations
 - `include/mqpost.h` — the draft C API
+
+Licence: MIT (see `LICENSE`). Monocypher, in `vendor/monocypher`, has its
+own licence (`vendor/monocypher/LICENCE.md`).
+
+## Support More of This Nonsense
+
+I publish all sorts of garage-inventor and local model stuff @ https://medium.com/@bigattichouse/  - Come read my articles and help support this sort of silliness.
+
+To support more of these shenanigans, buy me a [coffee](https://ko-fi.com/bigattichouse).
