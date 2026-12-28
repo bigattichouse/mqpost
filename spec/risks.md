@@ -76,8 +76,9 @@ to the design.
 | A receiver passes messages on to other hosts (relay) | mqmail is used to attack third parties | `receive` refuses a To of another host or of an outbox | REQ-106 |
 | A host is off for a long time | The outbox fills the disk | The limits of the outbox, and `max_age` 5 days, then `dead/` | REQ-100, REQ-083 |
 | A recorded transport is decrypted later (quantum) | Messages leak | SSH with the hybrid PQ key exchange (OpenSSH 9.0 or later) | design.md, Courier |
-| Ed25519 breaks (quantum) | Signed false messages | The algorithm is in each signature, and a Signature line can hold a post-quantum one; the hybrid `ed25519+mldsa65` is planned (design.md) | REQ-110, REQ-116 |
-| A long Signature line | A parser that reads past its buffer | One fixed bound of 32768 bytes, no folding, fuzzed | REQ-116, REQ-086 |
+| Ed25519 breaks (quantum) | Signed false messages | The algorithm is in each signature, and a signature file holds a large post-quantum one; the hybrid `ed25519+mldsa65` is planned (design.md) | REQ-110, REQ-116 |
+| A message without its signature (a crash, a courier) | A signed message that can not be checked, or is lost | The signature file first (REQ-117); one envelope between hosts (REQ-118) | REQ-117, REQ-118 |
+| A false length in an envelope | A parser that reads past its buffer | Parts read by length; the lengths must agree with the input exactly; fuzzed | REQ-119, REQ-086 |
 | A replay of a good signed message | The action runs again | A `Message-ID` that the mailbox already got is refused | REQ-094 |
 | A stolen key | Signed false messages | Rotation with two listed keys; revocation by removal, also for queued messages; end dates | REQ-112, REQ-113 |
 | `got/` grows with each signed message | The disk fills slowly | The date window; `clean` removes records older than two windows | REQ-114, REQ-115 |

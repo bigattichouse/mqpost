@@ -110,9 +110,16 @@ The headers are a closed set:
 .BR Reply\-To ,
 .BR Expires ,
 .BR Type ,
-.BR Args ,
 and
-.BR Signature .
+.BR Args .
+A signature is not in the message: it is the file
+.BI sig/ HASH
+of the mailbox (HASH: the BLAKE2b-256 of the message file), and between
+hosts the message and its signature go in one envelope, read by length:
+.nf
+mqmail\-envelope 1 MLEN SLEN
+<MLEN bytes of message><SLEN bytes of signature>
+.fi
 .PP
 An address is
 .BI mq:// HOST / MAILBOX

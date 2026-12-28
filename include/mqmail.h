@@ -103,10 +103,12 @@ int mq_receive(const char *root, const void *msg, size_t len, const char *peer,
                char *id, size_t idlen);
 int mq_courier(const char *root, const char *host, int once);
 
-/* Signatures (REQ-061, REQ-110). Keys are "ALG:BASE64" ("ed25519:..."):
- * a secret key holds the seed; each buffer at least 64 bytes. mq_sign
- * signs a whole message: it adds Date and Message-ID when they are
- * missing, and "Signature: ALG:KEYID:SIG"; the caller frees *out. */
+/* Signatures (REQ-061, REQ-110, REQ-116 to REQ-119). Keys are
+ * "ALG:BASE64" ("ed25519:..."): a secret key holds the seed; each buffer
+ * at least 64 bytes. mq_sign signs a whole message: it adds Date and
+ * Message-ID when they are missing, and gives an envelope of the message
+ * and its signature ("ALG:KEYID:SIG") in *out, which the caller frees.
+ * mq_deliver and mq_receive take a message or an envelope. */
 int mq_keygen(char *secret, size_t slen, char *public_key, size_t plen);
 int mq_public_key(const char *secret, char *public_key, size_t plen);
 int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t *outlen);

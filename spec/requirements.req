@@ -21,7 +21,8 @@ not another owner.
 Glossary Mqmail {
   names: [mailbox, message, sender, receiver, function, dispatcher, header, body,
           root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, lease, mqmail,
-          outbox, courier, transport, key id, date window, backoff, breaker, quota],
+          outbox, courier, transport, key id, date window, backoff, breaker, quota,
+          signature file, envelope],
   verbs: [send, take, finish, return, bounce, run, watch, refuse, create, remove, check],
   definitions: {
     "mailbox": "A directory with the folders tmp, new, cur, and done",
@@ -45,6 +46,8 @@ Glossary Mqmail {
     "backoff": "The time that a returned message waits before its next try",
     "breaker": "The state of a function that the dispatcher stopped after many failures",
     "quota": "The number of messages that one sender can send to a mailbox in one minute",
+    "signature file": "The file in the folder sig of a mailbox that holds the signature of one message",
+    "envelope": "A message and its signature in one stream, with the length of each part",
     "function": "A WebAssembly module that handles the messages of one address",
     "dispatcher": "The program that takes messages and runs the function of each message"
   }
@@ -428,12 +431,12 @@ Requirement REQ-083 [event]:
     Expect a bounce to the sender of the message.
 
 Requirement REQ-084 [unwanted]:
-  If a header line that is not the Signature line is longer than 998 bytes, then mqmail shall refuse the message.
+  If a header line is longer than 998 bytes, then mqmail shall refuse the message.
   Because a parser with a fixed buffer must never write past its end.
   Level: system.
 
   Verify V-084 long-header:
-    Given a message with a Type header line of 999 bytes (exact).
+    Given a message with a header line of 999 bytes (exact).
     When a sender sends the message.
     Expect the exit code 3 (exact) from the send.
 
@@ -664,19 +667,19 @@ Requirement REQ-107 [unwanted]:
 ## Keys
 
 Requirement REQ-110 [ubiquitous]:
-  mqmail shall put the algorithm and the key id in each Signature header.
+  mqmail shall put the algorithm and the key id in each signature file.
   Because a receiver must find the key and the algorithm without a try of each key.
   Level: system.
 
   Verify V-110 signature-form:
     Given a message that mqmail signs with an Ed25519 key.
-    When a receiver reads its Signature header.
-    Expect the algorithm name "ed25519" (exact) in the header.
-    Expect the key id of the key in the header.
-    Expect a good signature in the header.
+    When a receiver reads its signature file.
+    Expect the algorithm name "ed25519" (exact) in the file.
+    Expect the key id of the key in the file.
+    Expect a good signature of the whole message in the file.
 
 Requirement REQ-111 [unwanted]:
-  If a Signature header has an algorithm that mqmail does not know, then mqmail shall refuse the message.
+  If a signature has an algorithm that mqmail does not know, then mqmail shall refuse the message.
   Because an unknown algorithm must not pass as a good signature.
   Level: system.
 
@@ -876,13 +879,47 @@ Requirement REQ-134 [unwanted]:
     When mqmail moves the message into dead.
     Expect no message in the outbox "out.far".
 
-Requirement REQ-116 [unwanted]:
-  If the Signature line of a message is longer than 32768 bytes, then mqmail shall refuse the message.
-  Because a post-quantum signature is larger than 998 bytes, but the parser must keep a fixed bound.
+## Signature files
+
+Requirement REQ-116 [ubiquitous]:
+  mqmail shall keep the signature of a message in the folder sig, in a file named by the BLAKE2b-256 hash of the message.
+  Because a large signature must not change the message, and a rename must move one file only.
   Level: system.
 
-  Verify V-116 signature-line:
-    Given a message with a Signature line of 32769 bytes (exact).
-    When the parser reads the message.
-    Expect a refusal.
-    Expect no refusal for a Signature line of 32768 bytes (exact).
+  Verify V-116 signature-file:
+    Given a mailbox that requires signatures and a signed message.
+    When a sender sends the message.
+    Expect a signature file with the hash of the message as its name.
+    Expect no Signature header in the message.
+
+Requirement REQ-117 [event]:
+  When mqmail delivers a signed message, mqmail shall write the signature file before the message is in the folder new.
+  Because a receiver that sees a message must find its signature.
+  Level: system.
+
+  Verify V-117 signature-first:
+    Given a mailbox that requires signatures and a trace of the system calls of mqmail.
+    When a sender sends a signed message.
+    Expect the rename of the signature file before the rename of the message into the folder new.
+
+Requirement REQ-118 [ubiquitous]:
+  mqmail shall move a signed message and its signature between hosts in one envelope.
+  Because the courier must not move a message without its signature.
+  Level: system.
+
+  Verify V-118 envelope:
+    Given a signed message in an outbox, and a mailbox on the other host that requires signatures.
+    When the courier moves the message.
+    Expect the message in the folder new of the other mailbox.
+    Expect its signature file in the folder sig of the other mailbox.
+
+Requirement REQ-119 [unwanted]:
+  If the lengths in an envelope do not agree with its parts, then mqmail shall refuse the envelope.
+  Because a parser must read each part by its length, and not look for a mark.
+  Level: system.
+
+  Verify V-119 envelope-lengths:
+    Given an envelope whose message length is one byte more than its message.
+    When a sender sends the envelope.
+    Expect the exit code 3 (exact) from the send.
+

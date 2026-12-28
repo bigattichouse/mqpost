@@ -124,7 +124,6 @@ Reply-To: mq://laptop/notes   (optional: where the result goes)
 Expires: Sun, 27 Dec 2026 18:45:00 +0000   (optional)
 Type: notes.add               (what the body is; the receiver may require one)
 Args: 2                       (for a function: the number of arguments)
-Signature: ed25519:BASE64     (optional; required by box.conf signatures=yes)
 
 2
 3
@@ -276,8 +275,8 @@ keys listed in `box.conf` before it is in `new/`.
 
 **Keys as built (decisions 2026-12-28):**
 
-- **The form** (REQ-110, REQ-111): `Signature: ALG:KEYID:SIG`, for
-  example `ed25519:0123456789abcdef:BASE64`. KEYID is the first 8 bytes,
+- **The form** (REQ-110, REQ-111): `ALG:KEYID:SIG` in the signature
+  file, for example `ed25519:0123456789abcdef:BASE64`. KEYID is the first 8 bytes,
   in hex, of the BLAKE2b-256 of the public key. A key is `ALG:BASE64`; a
   secret key file holds `ALG:BASE64` of the seed. sign.c has a table of
   algorithms (name, key and signature sizes, sign, verify); only
@@ -291,14 +290,34 @@ keys listed in `box.conf` before it is in `new/`.
   mailbox with signatures; a signed Date more than that before or after
   now is refused. `mqmail clean` removes replay records older than two
   windows (REQ-115), so `got/` no longer grows without end.
-- **Large signatures** (REQ-116; decision 2026-12-28): the one
-  `Signature:` line may be up to 32768 bytes; each other header line
-  keeps 998 (REQ-084). There is no folding and no signature in parts:
-  one header is one line with one fixed bound, which is the form that is
-  safest to parse. 32 KiB holds each planned algorithm in base64:
-  Ed25519 (88 characters), ML-DSA-65 (about 4.4 KB), a hybrid of both
-  (about 4.5 KB), and SLH-DSA-128f (about 23 KB). A gateway to a
-  transport with short lines (SMTP) can fold at its edge.
+- **Signature files and envelopes** (REQ-116 to REQ-119; decision
+  2026-12-28, in place of a long `Signature:` header): a message file
+  never holds its signature. The signature is the file
+  `sig/HASH` of the mailbox, where HASH is the BLAKE2b-256 of the whole
+  message file, in hex, and the file holds one line `ALG:KEYID:BASE64`
+  (64 KiB at most). The signed bytes are the whole message file, with no
+  change. The message parser never sees a signature, so each header line
+  keeps 998 bytes (REQ-084), and the message is plain mail.
+  - **One rename per message, as before:** `sig/` does not move. The
+    message file does not change after it is in `new/` (the try count is
+    in its name), so its hash finds its signature in `cur/` and `done/`.
+  - **The order of a delivery** (REQ-117): the signature into
+    `sig/.tmp.HASH`, fsync, rename to `sig/HASH`, and then the message as
+    always. A crash between leaves only a signature with no message,
+    which `clean` removes.
+  - **The envelope** (REQ-118, REQ-119), the one stream for a message and
+    its signature, read by lengths and not by a mark (the form that is
+    safest to parse): the line `mqmail-envelope 1 MLEN SLEN` and a LF,
+    then MLEN bytes of message and SLEN bytes of signature, and no more
+    bytes. MLEN and SLEN are decimal, at most 9 digits, with no leading
+    zero. `mqmail sign` writes an envelope; `send --raw` and `receive`
+    take a message or an envelope; the courier sends an envelope when the
+    message has a signature file. Each mailbox keeps the signature of an
+    envelope that it accepts, so an outbox can pass it on.
+  - **mqmail never changes a signed message:** an envelope with a
+    signature must have its `Date:` and `Message-ID:` already.
+  - `clean` removes the signature files older than its limit, but not
+    the ones of a message that is still in `new/` or `cur/`.
 - **Keys one per line:** `key=ALG:BASE64[@YYYY-MM-DD]`, one line for each
   key (a post-quantum public key is about 2.6 KB in base64). `keys=` with
   commas is gone. box.conf can be 64 KiB.
@@ -390,23 +409,25 @@ The C API is in `include/mqmail.h`; the command is a thin layer over it
   mailbox path is refused (`O_NOFOLLOW`, `lstat`; REQ-060).
 - Addresses are parsed strictly: letters, digits, `-`, `_`, `.` in a part;
   no empty part, no `.` or `..`, no percent-encoding (REQ-042).
-- Signatures: Ed25519 over the headers (without `Signature:`) and the body;
-  Monocypher (CC0 or BSD) as one vendored C file. **Open:** key rotation.
+- Signatures: Ed25519 over the whole message file, in a signature file
+  of its own (see "Signature files and envelopes"); Monocypher (CC0 or
+  BSD) as one vendored C file. Key rotation: see "Keys as built".
 
 **Signatures as built (2026-12-27):**
 
-- **The signed bytes** are the whole message with the one line
-  `Signature: ed25519:BASE64` taken out, byte for byte. The signature is
+- **The signed bytes** are the whole message file, byte for byte (see
+  "Signature files and envelopes" above). The signature is
   Ed25519 (RFC 8032, SHA-512: Monocypher's `optional/monocypher-ed25519`)
   of those bytes; BASE64 is the 64 bytes in standard base64.
 - **Keys:** a secret key is the base64 of a 32-byte seed in a file of
   mode 0600; a public key is the base64 of 32 bytes. `mqmail keygen FILE`
   makes a secret key and prints its public key; `mqmail sign FILE <
-  message` adds `Date:` and `Message-ID:` when they are missing and then
-  the `Signature:` line; `mqmail send --raw` delivers it.
+  message` adds `Date:` and `Message-ID:` when they are missing and
+  writes an envelope of the message and its signature; `mqmail send
+  --raw` delivers it.
 - **A mailbox with `signatures=yes`** accepts only `mq_deliver` of a
-  message with `Date:`, `Message-ID:`, and a good signature from a key in
-  `keys=` (REQ-061); `mq_send` to it is refused, because it can not sign.
+  message with `Date:`, `Message-ID:`, and a good signature from a
+  `key=` of its box.conf (REQ-061); `mq_send` to it is refused, because it can not sign.
   mqmail never adds a header to a signed message.
 - **Replays** (REQ-094): the mailbox keeps the folder `got/`, with one
   file per Message-ID that it accepted, named by the BLAKE2b-256 of the
