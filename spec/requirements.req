@@ -11,9 +11,9 @@ spec/design.md has the design and the decisions.*
 **Status.** The tests are the target. Each Verify block becomes a test in
 tests/. Each Verify block has a test and code. The dispatcher tests use a
 stand-in runtime, and the real runtime (iwasm) when the build has a WASI
-SDK. The build tests V-071. Two tests are smaller than their blocks: V-088
-uses a file size limit in place of a full disk, and V-092 tests the mode
-but not another owner.
+SDK. The build tests V-071. Two tests are smaller than their blocks. V-088
+uses a file size limit in place of a full disk. V-092 tests the mode, but
+not another owner.
 
 ## Glossary
 
