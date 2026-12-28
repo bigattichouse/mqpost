@@ -121,8 +121,8 @@ int main(void)
     snprintf(keys, sizeof keys, "%s, %s", p2, p1);
     b = signed_box("two", keys, "message_limit=1\n");
     mq_sign(s1, "\nfirst\n", 7, &m3, &l3);
-    ok(deliver(b, m2, l2) == MQ_OK && deliver(b, m3, l3) == MQ_EREFUSED,
-       "signatures: each key of keys= is good; the message limit still refuses");
+    ok(deliver(b, m2, l2) == MQ_OK && deliver(b, m3, l3) == MQ_EBUSY,
+       "signatures: each key of keys= is good; the message limit still gives MQ_EBUSY");
     {
         char path[4096];
         mq_take(b, path, sizeof path);

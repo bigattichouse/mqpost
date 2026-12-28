@@ -525,8 +525,45 @@ static void test_message_limit(void)
     for (i = 0; i < 100; i++)
         if (send_text(b, "x\n") != MQ_OK)
             all = 0;
-    ok(all && send_text(b, "one more\n") == MQ_EREFUSED && count_in(root, "limit", "new") == 100,
-       "V-089 message-limit: the 101st message is refused");
+    ok(all && send_text(b, "one more\n") == MQ_EBUSY && count_in(root, "limit", "new") == 100,
+       "V-089 message-limit: the 101st message is refused as busy (MQ_EBUSY)");
+    mq_close(b);
+
+    /* V-130 busy, V-132 byte-limit, V-131 disk-reserve */
+    make_box("busy1", "message_limit=1\ndurable=no\n");
+    b = open_box("busy1");
+    send_text(b, "first\n");
+    ok(send_text(b, "second\n") == MQ_EBUSY, "V-130 busy: a full mailbox gives MQ_EBUSY");
+    mq_close(b);
+    make_box("bytes", "byte_limit=1000\ndurable=no\n");
+    b = open_box("bytes");
+    {
+        char big[1000];
+        int rc1, rc2;
+        size_t hdr;
+        /* A message is its headers and body; make the first one 900 bytes. */
+        mq_send(b, NULL, "", 0, NULL, 0);
+        hdr = 0;
+        {
+            char p2[4096], name[256];
+            struct stat st;
+            only_in(root, "bytes", "new", name, sizeof name);
+            snprintf(p2, sizeof p2, "%s/bytes/new/%s", root, name);
+            stat(p2, &st);
+            hdr = (size_t)st.st_size;
+            unlink(p2);
+        }
+        memset(big, 'x', sizeof big);
+        rc1 = mq_send(b, NULL, big, 900 - hdr, NULL, 0);
+        rc2 = mq_send(b, NULL, big, 200 - hdr, NULL, 0);
+        ok(rc1 == MQ_OK && rc2 == MQ_EBUSY,
+           "V-132 byte-limit: 900 bytes in new, a limit of 1000, and a message of 200 bytes gives MQ_EBUSY");
+    }
+    mq_close(b);
+    make_box("reserved", "reserve=100\ndurable=no\n");
+    b = open_box("reserved");
+    ok(send_text(b, "x\n") == MQ_EBUSY && count_in(root, "reserved", "tmp") == 0,
+       "V-131 disk-reserve: a reserve of 100 %% gives MQ_EBUSY, and nothing in tmp");
     mq_close(b);
 }
 

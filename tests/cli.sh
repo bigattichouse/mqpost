@@ -100,6 +100,14 @@ TMPDIR=$T "$MQ" send --ephemeral mq://local/scratch < "$IN" > /dev/null 2>&1
 [ $? = 4 ]
 ok $? "V-092 ephemeral-owner: exit code 4 when the ephemeral root has the mode 0777"
 
+# V-130 busy, at the command
+"$MQ" count full > /dev/null
+echo message_limit=1 > "$ROOT/root/full/box.conf"
+echo x > "$IN"
+c1=$(code "$MQ" send mq://local/full); c2=$(code "$MQ" send mq://local/full)
+[ "$c1" = 0 ] && [ "$c2" = 5 ]
+ok $? "V-130 busy: exit code 5 for a full mailbox (exit codes $c1, $c2)"
+
 # V-041 arity-check, at the command
 printf '1\n2\n3\n' > "$IN"
 [ "$(code "$MQ" send mq://local/notes/add/2)" = 3 ] && [ ! -e "$ROOT/root/notes.add.2/new/"* ]

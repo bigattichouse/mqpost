@@ -14,7 +14,8 @@ enum {
     MQ_EMPTY = 1,        /* take: no message */
     MQ_ERR = -1,         /* an I/O error: errno has the cause */
     MQ_EREFUSED = -3,    /* size, headers, arity, address (exit code 3) */
-    MQ_EUNSAFE = -4      /* a symbolic link, a wrong owner or mode (exit code 4) */
+    MQ_EUNSAFE = -4,     /* a symbolic link, a wrong owner or mode (exit code 4) */
+    MQ_EBUSY = -5        /* a limit, the disk reserve, a quota: try later (exit code 5) */
 };
 
 /* Flags for mq_open and mq_send. */

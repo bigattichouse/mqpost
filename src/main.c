@@ -44,6 +44,9 @@ static int exit_code(int rc, const char *what)
     case MQ_EUNSAFE:
         fprintf(stderr, "%s: %s: unsafe (a link, a wrong owner, or a wrong mode)\n", prog, what);
         return 4;
+    case MQ_EBUSY:
+        fprintf(stderr, "%s: %s: busy (a limit or a quota): try again later\n", prog, what);
+        return 5;
     default:
         fprintf(stderr, "%s: %s: %s\n", prog, what, strerror(errno));
         return 1;

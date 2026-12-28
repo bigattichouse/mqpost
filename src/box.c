@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include "internal.h"
@@ -35,6 +36,8 @@ struct mq_box {
     long try_limit;
     long lease;
     long message_limit;
+    long byte_limit;          /* bytes in new/ (REQ-132) */
+    long reserve;             /* percent of the file system that stays free (REQ-131) */
     long max_age;
     long time_limit;          /* for a function: seconds (REQ-053) */
     long memory_limit;        /* for a function: bytes (REQ-093) */
@@ -229,6 +232,8 @@ static int read_conf(mq_box *b)
         NUMBER("try_limit", try_limit)
         NUMBER("lease", lease)
         NUMBER("message_limit", message_limit)
+        NUMBER("byte_limit", byte_limit)
+        NUMBER("reserve", reserve)
         NUMBER("max_age", max_age)
         NUMBER("time_limit", time_limit)
         NUMBER("memory_limit", memory_limit)
@@ -396,6 +401,7 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     b->size_limit = 65536;
     b->try_limit = 5;
     b->lease = 300;
+    b->reserve = 1;
     b->time_limit = 10;
     b->memory_limit = 64L * 1024 * 1024;
     n = snprintf(b->path, sizeof b->path, "%s/%s", root, name);
@@ -568,6 +574,52 @@ static int next_name(mq_box *b, char *base, size_t len)
     return MQ_OK;
 }
 
+struct bytes_ctx {
+    int fd;
+    long long bytes;
+};
+
+static void bytes_fn(void *ctx, const char *name)
+{
+    struct bytes_ctx *c = ctx;
+    struct stat st;
+
+    if (fstatat(c->fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode))
+        c->bytes += (long long)st.st_size;
+}
+
+/* The limits that can change later (REQ-130): MQ_OK or MQ_EBUSY. */
+static int room_for(mq_box *b, size_t len)
+{
+    if (b->message_limit > 0) {
+        size_t n = 0;
+        if (each_entry(b->fd[F_NEW], count_fn, &n) != MQ_OK)
+            return MQ_ERR;
+        if ((long)n >= b->message_limit)
+            return MQ_EBUSY;                    /* REQ-089 */
+    }
+    if (b->byte_limit > 0) {
+        struct bytes_ctx c;
+        c.fd = b->fd[F_NEW];
+        c.bytes = 0;
+        if (each_entry(b->fd[F_NEW], bytes_fn, &c) != MQ_OK)
+            return MQ_ERR;
+        if (c.bytes + (long long)len > b->byte_limit)
+            return MQ_EBUSY;                    /* REQ-132 */
+    }
+    if (b->reserve > 0) {
+        struct statvfs vfs;
+        if (fstatvfs(b->fd[F_TMP], &vfs) == 0 && vfs.f_blocks > 0) {
+            /* free < reserve% of all, in blocks; both sides in 1/100 blocks */
+            double free_blocks = (double)vfs.f_bavail, all = (double)vfs.f_blocks;
+            double need = (double)len / (vfs.f_frsize ? (double)vfs.f_frsize : 512.0);
+            if (b->reserve >= 100 || (free_blocks - need) * 100.0 < all * (double)b->reserve)
+                return MQ_EBUSY;                /* REQ-131 */
+        }
+    }
+    return MQ_OK;
+}
+
 static int count_folder(int fd, size_t *n)
 {
     *n = 0;
@@ -584,12 +636,10 @@ static int write_message(mq_box *b, const char *base, const char *buf, size_t le
 
     if ((long)len > b->size_limit)
         return MQ_EREFUSED;
-    if (b->message_limit > 0) {
-        size_t n;
-        if (count_folder(b->fd[F_NEW], &n) != MQ_OK)
-            return MQ_ERR;
-        if ((long)n >= b->message_limit)
-            return MQ_EREFUSED;
+    {
+        int rc = room_for(b, len);
+        if (rc != MQ_OK)
+            return rc;
     }
     if ((size_t)snprintf(file, sizeof file, "%s,T=0", base) >= sizeof file) {
         errno = ENAMETOOLONG;
