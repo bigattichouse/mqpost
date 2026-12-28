@@ -1,7 +1,8 @@
 /* mqmail: signatures (REQ-061, REQ-094; spec/design.md, "Signatures as
  * built").
  *
- * The signed bytes are the message with its one Signature line taken out.
+ * The signed bytes are the whole message file; the signature is a file of
+ * its own (sig/HASH), and an envelope carries both (REQ-116 to REQ-119).
  * Ed25519 (RFC 8032) is Monocypher's optional/monocypher-ed25519.
  */
 #include <errno.h>
@@ -227,20 +228,20 @@ int mq_public_key(const char *secret, char *public_key, size_t plen)
 int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t *outlen)
 {
     unsigned char sk[MAX_SK], pk[MAX_PK], sig[MAX_SIG], rnd[16];
-    char head[256], line[64 + 4 * ((MAX_SIG + 2) / 3)], host[64], kid[17];
+    char head[256], line[64 + 4 * ((MAX_SIG + 2) / 3)], host[64], kid[17], env[64];
     const char *in = msg;
     const sig_alg *a;
     char *buf;
-    size_t hl = 0, n, i;
+    size_t hl = 0, n, i, sl, el;
     mq_msg m;
 
-    if (mq__parse(in, len, &m) != MQ_OK || mq__find(&m, "Signature") != NULL ||
-        m.count + 3 > MQ_MAX_HEADERS)
+    if (mq__parse(in, len, &m) != MQ_OK || m.count + 2 > MQ_MAX_HEADERS)
         return MQ_EREFUSED;
     if ((a = key_pair(secret, sk, pk)) == NULL)
         return MQ_EREFUSED;
 
-    /* The headers that a receiver needs; they must be signed too. */
+    /* The headers that a receiver needs; they are signed too, and mqmail
+     * never changes a signed message after this. */
     if (mq__find(&m, "Date") == NULL) {
         struct timespec ts;
         char date[40];
@@ -267,30 +268,30 @@ int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t 
         hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s.%s@mqmail>\n", hex, host);
     }
 
-    /* The signed bytes: the new headers, then the message as it is. */
+    /* The message: the new headers, then the message as it is. Its
+     * signature is of all of its bytes (REQ-116). */
     n = hl + len;
-    buf = malloc(n + sizeof line);
+    key_id(pk, a->pk_len, kid);
+    sl = (size_t)snprintf(line, sizeof line, "%s:%s:", a->name, kid);
+    buf = malloc(sizeof env + n + sizeof line);
     if (buf == NULL) {
         crypto_wipe(sk, sizeof sk);
         return MQ_ERR;
     }
-    memcpy(buf, head, hl);
-    memcpy(buf + hl, in, len);
-    a->sign(sig, sk, (const unsigned char *)buf, n);
+    memcpy(buf + sizeof env, head, hl);
+    memcpy(buf + sizeof env + hl, in, len);
+    a->sign(sig, sk, (const unsigned char *)buf + sizeof env, n);
     crypto_wipe(sk, sizeof sk);
+    sl += mq__b64_encode(sig, a->sig_len, line + sl);
+    line[sl++] = '\n';
 
-    /* "Signature: ALG:KEYID:SIG", last in the headers (REQ-110). */
-    key_id(pk, a->pk_len, kid);
-    i = (size_t)snprintf(line, sizeof line, "Signature: %s:%s:", a->name, kid);
-    i += mq__b64_encode(sig, a->sig_len, line + i);
-    line[i++] = '\n';
-    {
-        size_t at = hl + m.body_off - 1;        /* the empty line */
-        memmove(buf + at + i, buf + at, n - at);
-        memcpy(buf + at, line, i);
-    }
+    /* The envelope (REQ-118): its line, the message, the signature. */
+    el = (size_t)snprintf(env, sizeof env, "mqmail-envelope 1 %lu %lu\n", (unsigned long)n, (unsigned long)sl);
+    memmove(buf + el, buf + sizeof env, n);
+    memcpy(buf, env, el);
+    memcpy(buf + el + n, line, sl);
     *out = buf;
-    *outlen = n + i;
+    *outlen = el + n + sl;
     return MQ_OK;
 }
 
@@ -319,35 +320,29 @@ static long end_of_day(const char *s, size_t len)
     return mq__days_from_civil(y, m, d) * 86400L + 86399L;
 }
 
-int mq__verify(const char *keys, const char *msg, size_t len, const mq_msg *m, char kid_out[17])
+int mq__verify(const char *keys, const char *msg, size_t len, const char *sigtext, size_t slen,
+               char kid_out[17])
 {
-    const mq_hdr *s = mq__find(m, "Signature");
     unsigned char sig[MAX_SIG], pk[MAX_PK];
     const sig_alg *a;
     const char *rest, *k;
-    char *signed_bytes;
-    size_t start, end, siglen;
+    size_t siglen;
     struct timespec now;
     int good = 0;
 
-    if (s == NULL || (a = find_alg(s->value, s->value_len, &rest)) == NULL)
+    if (sigtext == NULL)
+        return -1;
+    while (slen > 0 && (sigtext[slen - 1] == '\n' || sigtext[slen - 1] == '\r'))
+        slen--;
+    if (slen == 0 || (a = find_alg(sigtext, slen, &rest)) == NULL)
         return -1;                                      /* REQ-111 */
     /* rest: KEYID ":" BASE64 */
-    siglen = s->value_len - (size_t)(rest - s->value);
+    siglen = slen - (size_t)(rest - sigtext);
     if (siglen != 17 + 4 * ((a->sig_len + 2) / 3) || rest[16] != ':' ||
         mq__b64_decode(rest + 17, siglen - 17, sig, a->sig_len) != 0)
         return -1;
     if (mq__clock(&now) != 0)
         return -1;
-
-    /* The line of the Signature header, with its LF. */
-    start = (size_t)(s->name - msg);
-    end = (size_t)(s->value + s->value_len - msg) + 1;
-    signed_bytes = malloc(len - (end - start) + 1);
-    if (signed_bytes == NULL)
-        return -1;
-    memcpy(signed_bytes, msg, start);
-    memcpy(signed_bytes + start, msg + end, len - end);
 
     /* The listed key with this algorithm and key id (REQ-110). */
     for (k = keys; *k && !good; ) {
@@ -370,7 +365,7 @@ int mq__verify(const char *keys, const char *msg, size_t len, const mq_msg *m, c
                 key_id(pk, a->pk_len, kid);
                 if (memcmp(kid, rest, 16) == 0 &&
                     (at == NULL || (long)now.tv_sec <= until) &&           /* REQ-112 */
-                    a->check(sig, pk, (unsigned char *)signed_bytes, len - (end - start)) == 0) {
+                    a->check(sig, pk, (const unsigned char *)msg, len) == 0) {
                     good = 1;
                     if (kid_out != NULL)
                         memcpy(kid_out, kid, 17);
@@ -381,7 +376,6 @@ int mq__verify(const char *keys, const char *msg, size_t len, const mq_msg *m, c
             break;
         k = c + 1;
     }
-    free(signed_bytes);
     return good ? 0 : -1;
 }
 

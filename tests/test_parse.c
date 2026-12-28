@@ -80,20 +80,24 @@ int main(void)
        "V-085 header-count: a message with 33 header lines is refused");
     ok(deliver(root, buf) == MQ_EREFUSED, "V-085 header-count: mq_deliver refuses it");
 
-    /* V-116 signature-line: 32768 bytes are the bound of the Signature line. */
+    /* A signature is a file of its own (REQ-116): no Signature header. */
+    ok(mq__parse("Signature: ed25519:x\n\nb", 23, &m) == MQ_EREFUSED, "V-116 signature-file: a Signature header is refused");
+
+    /* V-119 envelope-lengths: the parts by their lengths, exactly. */
     {
-        static char big[32800];
-        size_t n;
-        memcpy(big, "Signature: ", 11);
-        memset(big + 11, 'A', 32769 - 11);
-        memcpy(big + 32769, "\n\nbody\n", 7);
-        ok(mq__parse(big, 32769 + 7, &m) == MQ_EREFUSED, "V-116 signature-line: a Signature line of 32769 bytes is refused");
-        n = 32768;
-        memcpy(big + n, "\n\nbody\n", 7);
-        ok(mq__parse(big, n + 7, &m) == MQ_OK && m.h[0].value_len == 32768 - 11,
-           "V-116 signature-line: a Signature line of 32768 bytes is accepted by the parser");
-        memcpy(big, "Type:      ", 11);
-        ok(mq__parse(big, n + 7, &m) == MQ_EREFUSED, "V-084 long-header: the bound of 32768 is for the Signature line only");
+        const char *mp, *sp;
+        size_t ml, sl;
+        static const char good[] = "mqmail-envelope 1 5 3\n\nabc\nsig";
+        ok(mq__envelope(good, sizeof good - 1, &mp, &ml, &sp, &sl) == 1 && ml == 5 && sl == 3 &&
+           memcmp(sp, "sig", 3) == 0, "V-119 envelope-lengths: an envelope whose lengths agree");
+        ok(mq__envelope(good, sizeof good - 2, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqmail-envelope 1 6 3\n\nabc\nsig", 30, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqmail-envelope 1 05 3\n\nabc\nsig", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqmail-envelope 1 5 3 \n\nabc\nsig", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqmail-envelope 1 1234567890 3\n", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqmail-envelope 2 5 3\n\nabc\nsig", 30, &mp, &ml, &sp, &sl) == 0,
+           "V-119 envelope-lengths: a short input, a long length, a leading zero, a blank, ten digits are refused");
+        ok(mq__envelope("Type: t\n\nb", 11, &mp, &ml, &sp, &sl) == 0, "envelope: a plain message is not an envelope");
     }
 
     /* The parser on its edges. */

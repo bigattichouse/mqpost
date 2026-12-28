@@ -112,6 +112,19 @@ done
 [ "$codes" = 00000000005 ]
 ok $? "V-133 quota: a quota of 10 a minute; the eleventh signed message gets exit code 5 ($codes)"
 
+# V-118 envelope: a signed message and its signature, across hosts.
+b count sbox > /dev/null
+printf 'signatures=yes\nkey=%s\n' "$pub" > "$B/sbox/box.conf"
+printf 'To: mq://far/sbox\nFrom: mq://near/me\n\nsigned and sent\n' | a sign "$T/key" | a send --raw mq://far/sbox > /dev/null
+[ "$(count "$A/out.far/sig")" = 1 ]
+ok $? "V-118 envelope: the outbox keeps the signature file of the message"
+a courier far --once
+[ "$(count "$B/sbox/new")" = 1 ] && [ "$(count "$B/sbox/sig")" = 1 ]
+ok $? "V-118 envelope: the message in new and its signature file in sig of the other mailbox"
+m=$(b take sbox)
+[ -n "$m" ] && [ "$(b body "$m")" = "signed and sent" ]
+ok $? "V-118 envelope: the other host takes it, with its signature checked again"
+
 # V-134 no backscatter
 b count short > /dev/null
 printf 'try_limit=0\nbackoff=0\n' > "$B/short/box.conf"

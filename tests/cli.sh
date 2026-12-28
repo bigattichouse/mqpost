@@ -177,6 +177,26 @@ echo "until=9999999999" > "$ROOT/root/fn.f.0/.breaker"
     [ "$(code "$MQ" resume mq://local/fn/f/0)" = 1 ]
 ok $? "V-127 resume: mqmail resume closes the breaker; exit 1 when it is not open"
 
+# V-117 signature-first, V-119 envelope-lengths, at the command
+if command -v strace > /dev/null 2>&1; then
+    "$MQ" count sfirst > /dev/null
+    printf 'signatures=yes\nkey=%s\n' "$pub" > "$ROOT/root/sfirst/box.conf"
+    chmod 0600 "$ROOT/key"
+    printf 'Type: t\n\nfirst\n' | "$MQ" sign "$ROOT/key" > "$ROOT/signed2"
+    strace -f -y -e trace=rename,renameat,renameat2 -o "$ROOT/trace3" \
+        "$MQ" send --raw mq://local/sfirst < "$ROOT/signed2" > /dev/null 2>&1
+    order=$(awk '/rename/ && /\/sig>/ { printf "S" } /rename/ && /\/new>/ { printf "N" }' "$ROOT/trace3")
+    [ "$order" = SN ]
+    ok $? "V-117 signature-first: the signature file is in sig before the message is in new (trace: $order)"
+else
+    skip "no strace" "V-117 signature-first"
+fi
+{ head -c 0 /dev/null; awk 'NR==1 { $3 = $3 + 1; print; next } { print }' "$ROOT/signed"; } > "$ROOT/badenv"
+IN=$ROOT/badenv
+[ "$(code "$MQ" send --raw mq://local/sbox)" = 3 ]
+ok $? "V-119 envelope-lengths: exit code 3 for a message length one byte more"
+IN=$ROOT/in
+
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
 if command -v strace > /dev/null 2>&1; then
     echo synced > "$IN"

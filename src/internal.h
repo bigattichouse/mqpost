@@ -8,7 +8,7 @@
 #include "mqmail.h"
 
 #define MQ_MAX_LINE     998             /* RFC 5322 (REQ-084) */
-#define MQ_MAX_SIG_LINE 32768           /* the Signature line (REQ-116) */
+#define MQ_MAX_SIG       65536          /* a signature file (REQ-116) */
 #define MQ_MAX_HEADERS  32              /* REQ-085 */
 #define MQ_TMP_MAX_AGE  (36L * 3600)    /* REQ-081 */
 #define MQ_NAME_MAX     200             /* a message file name */
@@ -39,6 +39,13 @@ typedef struct {
  * no repeated header, an empty line after the headers. MQ_OK or
  * MQ_EREFUSED. It reads no byte outside buf[0..len) (REQ-086). */
 int mq__parse(const char *buf, size_t len, mq_msg *out);
+
+/* An envelope (REQ-118, REQ-119): "mqmail-envelope 1 MLEN SLEN\n", MLEN
+ * bytes of message, SLEN bytes of signature, and no more. 1 and the two
+ * parts; 0: buf is not an envelope (a plain message); MQ_EREFUSED: an
+ * envelope with lengths that do not agree. Reads only buf[0..len). */
+int mq__envelope(const char *buf, size_t len, const char **msg, size_t *mlen,
+                 const char **sig, size_t *slen);
 
 /* The header 'name' of a parsed message (case does not matter), or NULL. */
 const mq_hdr *mq__find(const mq_msg *m, const char *name);
@@ -74,12 +81,15 @@ int mq__wasm_limit(const unsigned char *in, size_t len, unsigned long max_pages,
 /* Signatures (sign.c). */
 size_t mq__b64_encode(const unsigned char *in, size_t len, char *out);  /* out: 4*((len+2)/3)+1 */
 int mq__b64_decode(const char *in, size_t len, unsigned char *out, size_t want);
-/* 0 when m (parsed from msg) has a good signature from one of keys
- * ("ALG:BASE64[@YYYY-MM-DD]", comma-separated), of a known algorithm, by
- * a key that is not past its end date. The key id goes into kid_out. */
-int mq__verify(const char *keys, const char *msg, size_t len, const mq_msg *m, char kid_out[17]);
+/* 0 when sig ("ALG:KEYID:BASE64", a signature file) is a good signature
+ * of the whole message msg by one of keys ("ALG:BASE64[@YYYY-MM-DD]",
+ * comma-separated), of a known algorithm, by a key that is not past its
+ * end date. The key id goes into kid_out. */
+int mq__verify(const char *keys, const char *msg, size_t len, const char *sig, size_t slen,
+               char kid_out[17]);
 long mq__days_from_civil(long y, long m, long d);
-/* The file name for a Message-ID: BLAKE2b-256 in hex. */
+/* BLAKE2b-256 in hex: the file name for a Message-ID in got/, and for a
+ * message in sig/ (REQ-116). */
 void mq__id_name(const char *id, size_t len, char out[65]);
 
 /* For dispatch.c. */
@@ -89,5 +99,6 @@ long mq__memory_limit(const mq_box *box);
 long mq__cooldown(const mq_box *box);
 int mq__order_skip(const mq_box *box);
 int mq__dead(mq_box *box, const char *path, const char *reason);   /* for the courier */
+int mq__envelope_of(mq_box *box, const char *path, char **out, size_t *outlen);
 
 #endif

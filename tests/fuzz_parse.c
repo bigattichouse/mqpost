@@ -22,7 +22,8 @@ static const char *const seeds[] = {
     "Type:\n\n",
     ":\n\n",
     "Signature: ed25519:AAAA\nIn-Reply-To: <x>\nReply-To: mq://a/b\nExpires: x\n\n",
-    "Type: t\nSignature: \n\nbody\n",
+    "mqmail-envelope 1 12 4\nType: t\n\nb\nsig\n",
+    "mqmail-envelope 1 0 0\n",
 };
 
 static const char pieces[] = "\n\r\0: \tTypeFromArgs-ID";
@@ -67,6 +68,13 @@ int main(void)
         }
         buf = malloc(len ? len : 1);
         memcpy(buf, work, len);
+        {
+            const char *mp, *sp;
+            size_t ml, sl;
+            if (mq__envelope(buf, len, &mp, &ml, &sp, &sl) == 1 &&
+                (mp < buf || mp + ml > buf + len || sp + sl != buf + len))
+                printf("# an envelope part outside the input\n"), exit(1);
+        }
         if (mq__parse(buf, len, &m) == MQ_OK) {
             int h;
             accepted++;

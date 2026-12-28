@@ -155,7 +155,36 @@ static int run_outbox(const char *root, const char *box_name, const char *host)
     if (mq_open(root, box_name, MQ_EXISTING, &box) != MQ_OK)
         return 0;
     while (!stopping && mq_take(box, path, sizeof path) == MQ_OK) {
-        int code = run_transport(argv, path, mq__time_limit(box));
+        /* A signed message goes with its signature in one envelope
+         * (REQ-118); the envelope is a file in tmp/ for the transport. */
+        char env_path[4200], *env;
+        size_t env_len;
+        const char *input = path;
+        int code, erc = mq__envelope_of(box, path, &env, &env_len);
+        env_path[0] = '\0';
+        if (erc == MQ_OK) {
+            int fd;
+            const char *name = strrchr(path, '/') + 1;
+            snprintf(env_path, sizeof env_path, "%s/tmp/env.%s", mq__path(box), name);
+            fd = open(env_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+            if (fd < 0 || write(fd, env, env_len) != (ssize_t)env_len) {
+                if (fd >= 0)
+                    close(fd);
+                free(env);
+                unlink(env_path);
+                mq_return(box, path);
+                break;
+            }
+            close(fd);
+            free(env);
+            input = env_path;
+        } else if (erc != MQ_EMPTY) {
+            mq_return(box, path);
+            break;
+        }
+        code = run_transport(argv, input, mq__time_limit(box));
+        if (env_path[0] != '\0')
+            unlink(env_path);
         done++;
         if (code == 0)
             mq_finish(box, path);                       /* REQ-102 */

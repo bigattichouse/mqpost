@@ -53,6 +53,7 @@ struct mq_box {
     long backoff_limit;       /* the longest backoff (REQ-121) */
     int order_skip;           /* order=skip (REQ-123), else strict (REQ-122) */
     int got_fd;               /* got/: the IDs of signed messages (REQ-094) */
+    int sig_fd;               /* sig/: the signature files (REQ-116); opened when needed */
     long last_sec, last_usec; /* the newest name in new/ and cur/ at the open */
 };
 
@@ -320,6 +321,27 @@ static int each_entry(int fd, void (*fn)(void *ctx, const char *name), void *ctx
     return MQ_OK;
 }
 
+/* As each_entry, with the dot names too (not . and ..). */
+static int each_entry_all(int fd, void (*fn)(void *ctx, const char *name), void *ctx)
+{
+    DIR *d;
+    struct dirent *e;
+    int dfd = openat(fd, ".", O_RDONLY | O_DIRECTORY);
+
+    if (dfd < 0)
+        return MQ_ERR;
+    d = fdopendir(dfd);
+    if (d == NULL) {
+        close(dfd);
+        return MQ_ERR;
+    }
+    while ((e = readdir(d)) != NULL)
+        if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+            fn(ctx, e->d_name);
+    closedir(d);
+    return MQ_OK;
+}
+
 static void newest_fn(void *ctx, const char *name)
 {
     mq_box *b = ctx;
@@ -391,6 +413,8 @@ void mq_close(mq_box *box)
         close(box->got_fd);
     if (box->quota_fd >= 0)
         close(box->quota_fd);
+    if (box->sig_fd >= 0)
+        close(box->sig_fd);
     free(box);
 }
 
@@ -419,6 +443,7 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     b->dirfd = -1;
     b->got_fd = -1;
     b->quota_fd = -1;
+    b->sig_fd = -1;
     for (i = 0; i < F_COUNT; i++)
         b->fd[i] = -1;
     b->durable = !(flags & MQ_EPHEMERAL);
@@ -986,7 +1011,7 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
     return copy_id(base, id, idlen);
 }
 
-static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer,
+static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *peer,
                       char *id, size_t idlen);
 
 int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
@@ -994,17 +1019,103 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
     return deliver_as(box, msg, len, NULL, id, idlen);
 }
 
-/* A whole message, from peer (NULL: this machine). */
-static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer,
+static int read_at(int fd, const char *name, char **out, size_t *len);
+
+/* sig/, made when a mailbox first needs it. */
+static int sig_folder(mq_box *b)
+{
+    if (b->sig_fd >= 0)
+        return MQ_OK;
+    return open_dir(b->dirfd, "sig", &b->sig_fd);
+}
+
+/* REQ-116, REQ-117: the signature of msg into sig/HASH, by a rename, so
+ * that it is there before the message is in new/. */
+static int write_sig(mq_box *b, const char *msg, size_t len, const char *sig, size_t slen)
+{
+    char name[65], tmp[96];
+    size_t done = 0;
+    int fd, rc;
+
+    if ((rc = sig_folder(b)) != MQ_OK)
+        return rc;
+    mq__id_name(msg, len, name);
+    snprintf(tmp, sizeof tmp, ".tmp.%s.%ld", name, (long)getpid());
+    fd = openat(b->sig_fd, tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return MQ_ERR;
+    while (done < slen) {
+        ssize_t w = write(fd, sig + done, slen - done);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            break;
+        done += (size_t)w;
+    }
+    if (done != slen || (b->durable && fsync(fd) != 0) || close(fd) != 0 ||
+        renameat(b->sig_fd, tmp, b->sig_fd, name) != 0) {
+        int saved = errno;
+        unlinkat(b->sig_fd, tmp, 0);
+        errno = saved;
+        return MQ_ERR;
+    }
+    if (b->durable)
+        fsync(b->sig_fd);
+    return MQ_OK;
+}
+
+/* The signature file of msg, or MQ_EMPTY when it has none. */
+static int read_sig(mq_box *b, const char *msg, size_t len, char **sig, size_t *slen)
+{
+    char name[65];
+
+    if (sig_folder(b) != MQ_OK)
+        return MQ_ERR;
+    mq__id_name(msg, len, name);
+    if (read_at(b->sig_fd, name, sig, slen) != MQ_OK)
+        return errno == ENOENT ? MQ_EMPTY : MQ_ERR;
+    return MQ_OK;
+}
+
+/* 1 when msg has a signature file with a good signature by a key of now. */
+static int stored_sig_ok(mq_box *b, const char *msg, size_t len)
+{
+    char *sig;
+    size_t slen;
+    int good;
+
+    if (read_sig(b, msg, len, &sig, &slen) != MQ_OK)
+        return 0;
+    good = mq__verify(b->keys, msg, len, sig, slen, NULL) == 0;
+    free(sig);
+    return good;
+}
+
+/* A whole message or an envelope (REQ-118), from peer (NULL: this machine). */
+static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *peer,
                       char *id, size_t idlen)
 {
     char base[MQ_NAME_MAX], head[256], date[40], got_name[65] = "", kid[17] = "";
     const mq_hdr *mid, *type;
     struct timespec ts;
+    const char *msg = input, *sig = NULL;
+    size_t len = inlen, slen = 0;
     mq_msg m;
     char *buf;
     size_t hl = 0;
     int rc;
+
+    rc = mq__envelope(input, inlen, &msg, &len, &sig, &slen);
+    if (rc < 0)
+        return MQ_EREFUSED;             /* REQ-119 */
+    if (rc == 0) {
+        msg = input;
+        len = inlen;
+        sig = NULL;
+        slen = 0;
+    }
+    if (slen == 0)
+        sig = NULL;
 
     if (len > (size_t)box->size_limit)
         return MQ_EREFUSED;
@@ -1026,11 +1137,15 @@ static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer
             int n = snprintf(want, sizeof want, "%d", box->arity);
             if (args == NULL || args->value_len != (size_t)n ||
                 memcmp(args->value, want, (size_t)n) != 0 ||
-                count_args((const char *)msg + m.body_off, len - m.body_off) != box->arity)
+                count_args(msg + m.body_off, len - m.body_off) != box->arity)
                 return MQ_EREFUSED;
         }
     }
     if (m.count + 2 > MQ_MAX_HEADERS && (!mq__find(&m, "Date") || !mq__find(&m, "Message-ID")))
+        return MQ_EREFUSED;
+    /* mqmail never changes a signed message: it must have its Date and
+     * Message-ID already. */
+    if (sig != NULL && (mq__find(&m, "Date") == NULL || mq__find(&m, "Message-ID") == NULL))
         return MQ_EREFUSED;
     if (box->signatures) {
         /* REQ-061: a good signature from a listed key, on a message that
@@ -1040,7 +1155,7 @@ static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer
         struct timespec now;
         time_t dt;
         int fd;
-        if (id == NULL || dh == NULL || mq__verify(box->keys, msg, len, &m, kid) != 0)
+        if (id == NULL || dh == NULL || mq__verify(box->keys, msg, len, sig, slen, kid) != 0)
             return MQ_EREFUSED;
         /* REQ-114: the signed Date in the window, before or after now. */
         if (mq__parse_date(dh->value, dh->value_len, &dt) != 0 || mq__clock(&now) != 0 ||
@@ -1080,6 +1195,9 @@ static int deliver_as(mq_box *box, const void *msg, size_t len, const char *peer
     if (mid == NULL)
         hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s@mqmail>\n", base);
 
+    /* REQ-117: the signature first. (hl is 0 for a signed message.) */
+    if (sig != NULL && (rc = write_sig(box, msg, len, sig, slen)) != MQ_OK)
+        goto unget;
     buf = malloc(hl + len + 1);
     if (buf == NULL) {
         rc = MQ_ERR;
@@ -1381,7 +1499,7 @@ static void bounce(mq_box *box, const char *name, const char *reason)
          * signature: its sender address can be false (backscatter). */
         mq_address ta;
         if (mq_parse_address(to, &ta) != MQ_OK ||
-            (!is_local(box->root, ta.host) && (!box->signatures || mq__verify(box->keys, buf, len, &m, NULL) != 0))) {
+            (!is_local(box->root, ta.host) && (!box->signatures || !stored_sig_ok(box, buf, len)))) {
             free(buf);
             return;
         }
@@ -1446,7 +1564,7 @@ static int give_claimed(mq_box *box, const char *name, time_t now)
         return 0;
     }
     /* REQ-113: the keys of now; a removed or old key stops the message. */
-    if (box->signatures && mq__verify(box->keys, buf, len, &m, NULL) != 0) {
+    if (box->signatures && !stored_sig_ok(box, buf, len)) {
         free(buf);
         dead_letter(box, F_CUR, name, name, "the key is not listed now");
         return 0;
@@ -1688,6 +1806,58 @@ static void old_fn(void *ctx, const char *name)
         c->removed++;
 }
 
+/* For the cleanup of sig/: the hashes of the messages that wait. */
+struct keep_ctx {
+    mq_box *box;
+    int fd;
+    char (*names)[65];
+    size_t n, cap;
+    time_t before, tmp_before;
+};
+
+static void keep_fn(void *ctx, const char *name)
+{
+    struct keep_ctx *k = ctx;
+    char *buf;
+    size_t len;
+
+    if (read_at(k->fd, name, &buf, &len) != MQ_OK)
+        return;
+    if (k->n == k->cap) {
+        size_t cap = k->cap ? k->cap * 2 : 64;
+        char (*nn)[65] = realloc(k->names, cap * sizeof *nn);
+        if (nn == NULL) {
+            free(buf);
+            return;
+        }
+        k->names = nn;
+        k->cap = cap;
+    }
+    mq__id_name(buf, len, k->names[k->n++]);
+    free(buf);
+}
+
+static void sig_clean_fn(void *ctx, const char *name)
+{
+    struct keep_ctx *k = ctx;
+    struct stat st;
+    size_t i;
+
+    if (fstatat(k->box->sig_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode))
+        return;
+    if (name[0] == '.') {               /* a .tmp. file that a crash left */
+        if (strncmp(name, ".tmp.", 5) == 0 && st.st_mtime < k->tmp_before)
+            unlinkat(k->box->sig_fd, name, 0);
+        return;
+    }
+    if (st.st_mtime >= k->before)
+        return;
+    for (i = 0; i < k->n; i++)
+        if (strcmp(k->names[i], name) == 0)
+            return;
+    unlinkat(k->box->sig_fd, name, 0);
+}
+
 long mq_clean(mq_box *box, long older_than)
 {
     struct timespec now;
@@ -1715,6 +1885,23 @@ long mq_clean(mq_box *box, long older_than)
         closedir(d);
     } else if (dfd >= 0) {
         close(dfd);
+    }
+    /* sig/: old signature files, but not those of a message that still
+     * waits in new/ or cur/ (its take checks it again, REQ-113). */
+    if (sig_folder(box) == MQ_OK) {
+        struct keep_ctx k;
+        k.box = box;
+        k.n = 0;
+        k.cap = 0;
+        k.names = NULL;
+        k.fd = box->fd[F_NEW];
+        each_entry(box->fd[F_NEW], keep_fn, &k);
+        k.fd = box->fd[F_CUR];
+        each_entry(box->fd[F_CUR], keep_fn, &k);
+        k.before = now.tv_sec - older_than;
+        k.tmp_before = now.tv_sec - MQ_TMP_MAX_AGE;
+        each_entry_all(box->sig_fd, sig_clean_fn, &k);
+        free(k.names);
     }
     /* REQ-115: the date window refuses a message older than one window,
      * and a record is at most one window older than its Date. */
@@ -1822,8 +2009,19 @@ int mq_receive(const char *root, const void *msg, size_t len, const char *peer,
 
     if ((rc = resolve_root(root, 0, rootbuf, sizeof rootbuf, &root)) != MQ_OK)
         return rc;
-    if (mq__parse(msg, len, &m) != MQ_OK)
-        return MQ_EREFUSED;
+    {
+        const char *mp, *sp;
+        size_t ml, sl;
+        int env = mq__envelope(msg, len, &mp, &ml, &sp, &sl);
+        if (env < 0)
+            return MQ_EREFUSED;
+        if (env == 0) {
+            mp = msg;
+            ml = len;
+        }
+        if (mq__parse(mp, ml, &m) != MQ_OK)
+            return MQ_EREFUSED;
+    }
     /* REQ-105: the To header names the mailbox; REQ-106: of this host,
      * and not an outbox (no relay). */
     h = mq__find(&m, "To");
@@ -1849,4 +2047,37 @@ int mq_receive(const char *root, const void *msg, size_t len, const char *peer,
     rc = deliver_as(box, msg, len, peer && *peer ? peer : "peer", id, idlen);
     mq_close(box);
     return rc;
+}
+
+/* For the courier (REQ-118): the envelope of the taken message at path
+ * and its signature file; MQ_EMPTY when it has no signature. */
+int mq__envelope_of(mq_box *box, const char *path, char **out, size_t *outlen)
+{
+    const char *name = strrchr(path, '/');
+    char *msg, *sig, head[64];
+    size_t mlen, slen, hl;
+    int rc;
+
+    name = name ? name + 1 : path;
+    if (*name == '\0' || *name == '.' || read_at(box->fd[F_CUR], name, &msg, &mlen) != MQ_OK)
+        return MQ_ERR;
+    if ((rc = read_sig(box, msg, mlen, &sig, &slen)) != MQ_OK) {
+        free(msg);
+        return rc;
+    }
+    hl = (size_t)snprintf(head, sizeof head, "mqmail-envelope 1 %lu %lu\n", (unsigned long)mlen,
+                          (unsigned long)slen);
+    *out = malloc(hl + mlen + slen);
+    if (*out == NULL) {
+        free(msg);
+        free(sig);
+        return MQ_ERR;
+    }
+    memcpy(*out, head, hl);
+    memcpy(*out + hl, msg, mlen);
+    memcpy(*out + hl + mlen, sig, slen);
+    *outlen = hl + mlen + slen;
+    free(msg);
+    free(sig);
+    return MQ_OK;
 }

@@ -3,8 +3,8 @@
  * Headers, one per line ("Name: value"), an empty line, and a body. Lines
  * end in LF. The header set is closed (REQ-014); there are no folded
  * lines, no repeated headers, at most 32 header lines (REQ-085), and at
- * most 998 bytes in a header line (REQ-084), but 32768 in the Signature
- * line (REQ-116).
+ * most 998 bytes in a header line (REQ-084). A signature is not in the
+ * message (REQ-116).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -16,7 +16,7 @@
 
 static const char *const header_set[] = {
     "From", "To", "Date", "Message-ID", "In-Reply-To", "Reply-To",
-    "Expires", "Type", "Args", "Signature", NULL
+    "Expires", "Type", "Args", NULL     /* a signature is a file of its own (REQ-116) */
 };
 
 static int lower(int c)
@@ -61,13 +61,9 @@ int mq__parse(const char *buf, size_t len, mq_msg *out)
             out->body_off = pos + 1;
             return MQ_OK;
         }
-        /* Find the end of the line, with a bound: 998 bytes, or 32768 for
-         * the Signature line (REQ-084, REQ-116). The name is known before
-         * byte 998, because the colon must come first. */
+        /* Find the end of the line, with a bound (REQ-084). */
         for (end = pos; end < len && buf[end] != '\n'; end++) {
-            if (end - start >= MQ_MAX_LINE &&
-                (!have_colon || !same_name(buf + start, colon - start, "Signature") ||
-                 end - start >= MQ_MAX_SIG_LINE))
+            if (end - start >= MQ_MAX_LINE)
                 return MQ_EREFUSED;
             if (buf[end] == '\r' || buf[end] == '\0')
                 return MQ_EREFUSED;
@@ -102,6 +98,45 @@ int mq__parse(const char *buf, size_t len, mq_msg *out)
         out->count++;
         pos = end + 1;
     }
+}
+
+/* A decimal length: 1 to 9 digits, no leading zero (but "0"). */
+static int env_number(const char *buf, size_t len, size_t *pos, char stop, size_t *out)
+{
+    size_t v = 0, n = 0;
+
+    while (*pos < len && buf[*pos] >= '0' && buf[*pos] <= '9') {
+        if (n == 9 || (n == 1 && v == 0))
+            return -1;
+        v = v * 10 + (size_t)(buf[*pos] - '0');
+        (*pos)++;
+        n++;
+    }
+    if (n == 0 || *pos >= len || buf[*pos] != stop)
+        return -1;
+    (*pos)++;
+    *out = v;
+    return 0;
+}
+
+int mq__envelope(const char *buf, size_t len, const char **msg, size_t *mlen,
+                 const char **sig, size_t *slen)
+{
+    static const char magic[] = "mqmail-envelope 1 ";
+    size_t pos = sizeof magic - 1, m, s;
+
+    if (len < sizeof magic - 1 || memcmp(buf, magic, sizeof magic - 1) != 0)
+        return 0;
+    if (env_number(buf, len, &pos, ' ', &m) != 0 || env_number(buf, len, &pos, '\n', &s) != 0)
+        return MQ_EREFUSED;
+    /* The parts by their lengths, and no byte more or less (REQ-119). */
+    if (m == 0 || m > len - pos || s != len - pos - m || s > MQ_MAX_SIG)
+        return MQ_EREFUSED;
+    *msg = buf + pos;
+    *mlen = m;
+    *sig = buf + pos + m;
+    *slen = s;
+    return 1;
 }
 
 const mq_hdr *mq__find(const mq_msg *m, const char *name)

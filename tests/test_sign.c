@@ -75,43 +75,106 @@ static void write_conf(const char *name, const char *conf)
 
 /* V-110 to V-115: the form, unknown algorithms, end dates, revocation of
  * queued messages, the date window, and the cleanup of got/. */
+/* An envelope of msg and sig (lengths from strlen); the caller frees it. */
+static char *envelope(const char *msg, size_t mlen, const char *sig, size_t slen, size_t *len)
+{
+    char head[64];
+    size_t hl = (size_t)snprintf(head, sizeof head, "mqmail-envelope 1 %lu %lu\n",
+                                 (unsigned long)mlen, (unsigned long)slen);
+    char *e = malloc(hl + mlen + slen + 1);
+
+    memcpy(e, head, hl);
+    memcpy(e + hl, msg, mlen);
+    memcpy(e + hl + mlen, sig, slen);
+    *len = hl + mlen + slen;
+    return e;
+}
+
+/* The parts of an envelope from mq_sign, as strings. */
+static void parts(const char *env, size_t len, char *msg, size_t mcap, char *sig, size_t scap)
+{
+    const char *mp, *sp;
+    size_t ml, sl;
+
+    msg[0] = sig[0] = '\0';
+    if (mq__envelope(env, len, &mp, &ml, &sp, &sl) == 1) {
+        snprintf(msg, mcap, "%.*s", (int)ml, mp);
+        snprintf(sig, scap, "%.*s", (int)sl, sp);
+    }
+}
+
 static void keys_v110_v115(const char *s1, const char *p1, const char *s2, const char *p2)
 {
-    char keys[400], conf[600], path[4096], v[256], date[40];
+    char keys[400], conf[600], path[4096], v[600], date[40];
     char *m, *forged;
     size_t l;
     mq_box *b;
-    mq_msg pm;
-    const mq_hdr *h;
     int rc;
+    char msg[2048], sig[512];
 
-    /* V-110 */
+    /* V-110: the signature file of a message, from the envelope. */
     mq_sign(s1, "Type: t\n\nform\n", 14, &m, &l);
-    mq__parse(m, l, &pm);
-    h = mq__find(&pm, "Signature");
-    snprintf(v, sizeof v, "%.*s", h ? (int)h->value_len : 0, h ? h->value : "");
-    ok(strncmp(v, "ed25519:", 8) == 0, "V-110 signature-form: the algorithm name ed25519 in the header");
+    parts(m, l, msg, sizeof msg, sig, sizeof sig);
+    snprintf(v, sizeof v, "%s", sig);
+    ok(strncmp(v, "ed25519:", 8) == 0, "V-110 signature-form: the algorithm name ed25519 in the file");
     {
         int hex = 1, i;
         for (i = 8; i < 24; i++)
             if (!((v[i] >= '0' && v[i] <= '9') || (v[i] >= 'a' && v[i] <= 'f')))
                 hex = 0;
-        ok(hex && v[24] == ':' && strlen(v) == 8 + 17 + 88, "V-110 signature-form: the key id, 16 hex digits");
+        ok(hex && v[24] == ':' && strlen(v) == 8 + 17 + 88 + 1, "V-110 signature-form: the key id, 16 hex digits");
     }
     b = signed_box("forms", p1, "");
-    ok(mq_deliver(b, m, l, NULL, 0) == MQ_OK, "V-110 signature-form: a good signature in the header");
+    ok(mq_deliver(b, m, l, NULL, 0) == MQ_OK, "V-110 signature-form: a good signature of the whole message");
 
-    /* V-111: the same message with another algorithm name. */
-    forged = malloc(l + 8);
+    /* V-116: sig/HASH, and the message as it was signed. */
     {
-        char *at = strstr(m, "ed25519:");
-        size_t pre = (size_t)(at - m);
-        memcpy(forged, m, pre);
-        memcpy(forged + pre, "rot13:", 6);
-        memcpy(forged + pre + 6, at + 8, l - pre - 8);
-        ok(mq_deliver(b, forged, l - 2, NULL, 0) == MQ_EREFUSED, "V-111 unknown-algorithm: rot13 is refused");
+        char hash[65], sp[4096], name[256], np[4400];
+        struct stat st;
+        mq__id_name(msg, strlen(msg), hash);
+        snprintf(sp, sizeof sp, "%s/forms/sig/%s", root, hash);
+        only_in(root, "forms", "new", name, sizeof name);
+        snprintf(np, sizeof np, "%s/forms/new/%s", root, name);
+        ok(stat(sp, &st) == 0 && S_ISREG(st.st_mode), "V-116 signature-file: sig/ has the hash of the message as its name");
+        ok(mq_header(np, "Signature", v, sizeof v) == MQ_EREFUSED || mq_header(np, "Signature", v, sizeof v) == MQ_EMPTY,
+           "V-116 signature-file: no Signature header in the message");
+        {
+            char *body;
+            size_t n;
+            FILE *f = fopen(np, "r");
+            body = malloc(4096);
+            n = f ? fread(body, 1, 4096, f) : 0;
+            if (f)
+                fclose(f);
+            ok(n == strlen(msg) && memcmp(body, msg, n) == 0, "V-116 signature-file: the message in new is the signed bytes");
+            free(body);
+        }
     }
-    free(forged);
+
+    /* V-111: the same signature with another algorithm name. */
+    {
+        char other[600];
+        size_t fl;
+        snprintf(other, sizeof other, "rot13:%s", sig + 8);
+        forged = envelope(msg, strlen(msg), other, strlen(other), &fl);
+        ok(mq_deliver(b, forged, fl, NULL, 0) == MQ_EREFUSED, "V-111 unknown-algorithm: rot13 is refused");
+        free(forged);
+    }
+    /* V-119: a message length one byte more than the message. */
+    {
+        char head[64];
+        size_t hl;
+        const char *mp, *sp;
+        size_t ml, sl;
+        mq__envelope(m, l, &mp, &ml, &sp, &sl);
+        hl = (size_t)snprintf(head, sizeof head, "mqmail-envelope 1 %lu %lu\n", (unsigned long)ml + 1, (unsigned long)sl);
+        forged = malloc(hl + ml + sl);
+        memcpy(forged, head, hl);
+        memcpy(forged + hl, mp, ml + sl);
+        ok(mq_deliver(b, forged, hl + ml + sl, NULL, 0) == MQ_EREFUSED,
+           "V-119 envelope-lengths: a message length one byte more is refused");
+        free(forged);
+    }
     free(m);
     mq_close(b);
 
@@ -174,6 +237,44 @@ static void keys_v110_v115(const char *s1, const char *p1, const char *s2, const
     }
     free(m);
     mq_close(b);
+
+    /* clean and sig/: the old signature of a finished message goes; the
+     * old signature of a message that still waits stays. */
+    {
+        char path2[4096], sp[4400];
+        struct timespec t[2];
+        DIR *d;
+        struct dirent *e;
+        mq__clock = real_clock;
+        b = signed_box("sigclean", p1, "");
+        mq_sign(s1, "\nfinished\n", 10, &m, &l);
+        mq_deliver(b, m, l, NULL, 0);
+        free(m);
+        mq_take(b, path2, sizeof path2);
+        mq_finish(b, path2);
+        mq_sign(s1, "\nwaiting\n", 9, &m, &l);
+        mq_deliver(b, m, l, NULL, 0);
+        free(m);
+        clock_gettime(CLOCK_REALTIME, &t[0]);
+        t[0].tv_sec -= 7200;
+        t[1] = t[0];
+        snprintf(sp, sizeof sp, "%s/sigclean/sig", root);
+        d = opendir(sp);
+        while (d && (e = readdir(d)) != NULL) {
+            char f[4700];
+            if (e->d_name[0] == '.')
+                continue;
+            snprintf(f, sizeof f, "%s/%s", sp, e->d_name);
+            utimensat(AT_FDCWD, f, t, 0);
+        }
+        if (d)
+            closedir(d);
+        ok(count_in(root, "sigclean", "sig") == 2, "clean: two signature files before the clean");
+        mq_clean(b, 3600);
+        ok(count_in(root, "sigclean", "sig") == 1 && mq_take(b, path2, sizeof path2) == MQ_OK,
+           "clean: the old signature of the finished message goes; the waiting one keeps its own");
+        mq_close(b);
+    }
 }
 
 int main(void)
@@ -229,16 +330,25 @@ int main(void)
     mq_sign(s2, "Type: t\n\nfrom k2\n", 17, &m2, &l2);
     ok(deliver(b, m2, l2) == MQ_EREFUSED, "V-061 signatures: a message signed by a key that is not listed is refused");
     mq_sign(s1, "Type: t\n\ngood\n", 14, &m1, &l1);
-    bad = malloc(l1);
-    memcpy(bad, m1, l1);
-    bad[l1 - 2] = 'x';                  /* "good" becomes "goox" */
-    ok(deliver(b, bad, l1) == MQ_EREFUSED, "V-061 signatures: a changed body is refused");
-    free(bad);
     {
-        char *added = malloc(l1 + 32);
-        int n = snprintf(added, l1 + 32, "From: mq://evil/x\n%.*s", (int)l1, m1);
-        ok(deliver(b, added, (size_t)n) == MQ_EREFUSED, "V-061 signatures: an added header is refused");
-        free(added);
+        char msg[2048], sig[512], *x;
+        char *goox;
+        size_t xl;
+        parts(m1, l1, msg, sizeof msg, sig, sizeof sig);
+        goox = strstr(msg, "good");
+        goox[3] = 'x';                  /* "good" becomes "goox" */
+        x = envelope(msg, strlen(msg), sig, strlen(sig), &xl);
+        ok(deliver(b, x, xl) == MQ_EREFUSED, "V-061 signatures: a changed body is refused");
+        free(x);
+        goox[3] = 'd';
+        {
+            char added[2200];
+            snprintf(added, sizeof added, "From: mq://evil/x\n%s", msg);
+            x = envelope(added, strlen(added), sig, strlen(sig), &xl);
+            ok(deliver(b, x, xl) == MQ_EREFUSED, "V-061 signatures: an added header is refused");
+            free(x);
+        }
+        ok(deliver(b, msg, strlen(msg)) == MQ_EREFUSED, "V-061 signatures: the message with no signature file is refused");
     }
     ok(deliver(b, m1, l1) == MQ_OK, "V-061 signatures: the message signed by the listed key is accepted");
     ok(count_in(root, "signed", "new") == 1, "V-061 signatures: only the signed message is in new");
@@ -270,7 +380,8 @@ int main(void)
     ok(deliver(b, m3, l3) == MQ_OK, "V-094 replay: a message that was refused for the limit can come again");
     mq_close(b);
 
-    ok(mq_sign(s1, m1, l1, &bad, &l3) == MQ_EREFUSED, "mq_sign: a message with a Signature is refused");
+    ok(mq_sign(s1, "Signature: x\n\nb\n", 16, &bad, &l3) == MQ_EREFUSED,
+       "mq_sign: a message with a Signature header is refused (not in the header set)");
     {
         /* The old one-line list is refused at the open, so no box runs with no keys. */
         char p[4096];
