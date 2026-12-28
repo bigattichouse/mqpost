@@ -13,7 +13,7 @@ EARS    ?= ears
 PREFIX  ?= /usr/local
 DESTDIR ?=
 
-.PHONY: all test lint clean wasm install uninstall
+.PHONY: all test lint clean wasm install uninstall check
 all: build/mqmail build/libmqmail.a
 
 build/%.o: src/%.c include/mqmail.h
@@ -90,6 +90,17 @@ lint:
 	$(EARS) lint --strict $(SPEC)
 	python3 -I "$$(blueprint path ears-lint)" --strict $(SPEC)
 	python3 -I "$$(blueprint path ste-lint)" --blueprint-spec $(SPEC)
+
+# All the checks of a change: the tests with gcc, clang, and the
+# sanitizers, then the spec. A stand-in for continuous integration.
+SANFLAGS := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
+check:
+	$(MAKE) clean && $(MAKE) test CC=gcc
+	$(MAKE) clean && $(MAKE) test CC=clang
+	$(MAKE) clean && $(MAKE) test CFLAGS="$(SANFLAGS)"
+	$(MAKE) clean && $(MAKE) test CFLAGS="-O2 -DMQ_POLL_ONLY"
+	$(MAKE) clean && $(MAKE) all
+	$(MAKE) lint
 
 install: all
 	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include \

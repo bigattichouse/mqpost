@@ -35,6 +35,7 @@ arity, as in Erlang). Read these first, in order:
 make          # mqmail and libmqmail.a
 make test     # the tests (TAP)
 make lint     # the spec: ears, ears-lint, ste-lint
+make check    # all of it: gcc, clang, sanitizers, poll-only, then lint
 ```
 
 `make lint` needs an `ears` binary on the PATH, or `make lint EARS=/path/to/ears`.

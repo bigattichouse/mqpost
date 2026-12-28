@@ -29,6 +29,21 @@ On FreeBSD (or OpenBSD, NetBSD) and on macOS:
 6. With `iwasm` and wasi-sdk for that system:
    `make test WASI_SDK=... IWASM=...`. Expect no `SKIP`.
 
+### 1a'. Build and test with musl and busybox (Alpine)
+
+A second C library and a second `/bin/sh` find code that depends on
+glibc and tests that depend on GNU tools. The script is ready; it needs a
+user who can use Docker:
+
+```
+docker run --rm --cap-add SYS_PTRACE -v "$PWD":/src:ro \
+    -v "$PWD/tests/ports/alpine.sh":/alpine.sh:ro alpine:3 sh /alpine.sh
+```
+
+Expect no `not ok` line. A test that fails only there can use a GNU
+option of a tool (for example `touch -d '2 hours ago'` in tests/cli.sh);
+change the test, not the code.
+
 ### 1b. The courier between two real machines (REQ-100 to REQ-107, REQ-118)
 
 The tests use two roots on one machine and `mqmail receive` as the
@@ -75,12 +90,12 @@ transport. On two machines, A ("laptop") and B ("far"):
 - A take reads all of `new/` (about 2.5 ms for 10000 messages; V-021).
   A cache of names must not break REQ-020 (a returned message comes
   first); measure before a change.
-- The library is not safe for threads (one counter of names for each
-  process). Write this in `mqmail.h`, or make the counter safe.
-- A courier as a service: a systemd unit like
-  `doc/mqmail-dispatch.service`.
-- Continuous integration: the three builds of `make test` (gcc, clang,
-  ASan and UBSan) and `make lint`, on Linux and on a BSD.
+- The library is not safe for threads: now written in `mqmail.h`. Make
+  the counter safe if a user needs threads.
+- Done: `doc/mqmail-courier.service`, the courier as a service.
+- Done: `make check` runs all the builds of `make test` (gcc, clang, the
+  sanitizers, poll-only) and `make lint`. Continuous integration on a
+  server runs it on Linux and on a BSD (there is no remote yet).
 
 ## 3. Later (decided: not now)
 

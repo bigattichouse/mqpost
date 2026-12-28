@@ -1,0 +1,19 @@
+# systemd user unit for the courier (spec/design.md, "Courier as built").
+# The outboxes are on disk, so a restart is safe; a message waits in
+# out.HOST until its transport takes it.
+#
+#   cp doc/mqmail-courier.service ~/.config/systemd/user/
+#   systemctl --user enable --now mqmail-courier
+[Unit]
+Description=mqmail courier: moves the outboxes to their hosts
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/mqmail courier
+Restart=on-failure
+RestartSec=5
+# ssh needs the agent of the user, if the key has a passphrase.
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

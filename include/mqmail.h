@@ -3,6 +3,10 @@
  * A draft of the C API: the declarations the requirements need. Each
  * function returns MQ_OK (0) or a negative MQ_E* code; the command maps
  * them to exit codes (spec/design.md, "The command and the library").
+ *
+ * Threads: the library is not safe for threads. It keeps one counter of
+ * message names for each process; use mailboxes from one thread, or one
+ * process for each sender (processes are safe: REQ-011, REQ-021).
  */
 #ifndef MQMAIL_H
 #define MQMAIL_H
