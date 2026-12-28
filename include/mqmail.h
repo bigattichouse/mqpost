@@ -88,6 +88,14 @@ long mq_clean(mq_box *box, long older_than);     /* removes done/ files older th
  * else run until SIGTERM or SIGINT. root NULL: the durable root. */
 int mq_dispatch(const char *root, const char *runtime, int jobs, int once);
 
+/* Signatures (REQ-061). Keys are base64: a secret key is a 32-byte seed,
+ * a public key 32 bytes; each buffer at least 45 bytes. mq_sign signs a
+ * whole message: it adds Date and Message-ID when they are missing, and a
+ * Signature line; the caller frees *out. */
+int mq_keygen(char *secret, size_t slen, char *public_key, size_t plen);
+int mq_public_key(const char *secret, char *public_key, size_t plen);
+int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t *outlen);
+
 /* Read a header (value into out; MQ_EMPTY: no such header) or the body of
  * a message file. */
 int mq_header(const char *path, const char *name, char *out, size_t outlen);

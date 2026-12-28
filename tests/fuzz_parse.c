@@ -1,6 +1,7 @@
 /* V-086 parser-fuzz: the parser on 1000000 random and changed messages,
  * built with AddressSanitizer and UndefinedBehaviorSanitizer. Each input
- * is in a buffer of its exact size, so a read past the end is a report. */
+ * is in a buffer of its exact size, so a read past the end is a report.
+ * Then the same for the module rewriter of the memory limit (REQ-093). */
 #include "tap.h"
 #include "internal.h"
 
@@ -76,5 +77,49 @@ int main(void)
     }
     printf("# %ld of 1000000 inputs accepted\n", accepted);
     ok(1, "V-086 parser-fuzz: 1000000 inputs, no sanitizer report, no crash");
+
+    {
+        /* A small module: a type, an import of a function, a memory of
+         * 2 pages with no maximum, and an export. */
+        static const unsigned char mod[] = {
+            0, 'a', 's', 'm', 1, 0, 0, 0,
+            1, 4, 1, 0x60, 0, 0,
+            2, 11, 1, 3, 'e', 'n', 'v', 3, 'f', 'o', 'o', 0, 0,
+            5, 3, 1, 0, 2,
+            7, 10, 1, 6, 'm', 'e', 'm', 'o', 'r', 'y', 2, 0,
+        };
+        unsigned char *out;
+        size_t outlen;
+        long good = 0;
+        int rc = mq__wasm_limit(mod, sizeof mod, 1024, &out, &outlen);
+        ok(rc == 0 && outlen == sizeof mod + 2 && memcmp(out + 27, "\x05\x05\x01\x01\x02\x80\x08", 7) == 0,
+           "wasm limit: a memory of 2 pages gets the maximum 1024");
+        if (rc == 0)
+            free(out);
+        ok(mq__wasm_limit(mod, sizeof mod, 1, &out, &outlen) == -2, "wasm limit: a minimum over the limit is refused");
+        for (i = 0; i < 200000; i++) {
+            size_t len = sizeof mod, k;
+            unsigned char *buf;
+            memcpy(work, mod, len);
+            for (k = 1 + next() % 3; k > 0; k--) {
+                unsigned long op = next() % 3;
+                if (op == 0)
+                    work[next() % len] = (char)next();
+                else if (op == 1 && len > 8)
+                    len = 8 + next() % (len - 8);
+                else if (len < 200)
+                    work[len++] = (char)next();
+            }
+            buf = malloc(len);
+            memcpy(buf, work, len);
+            if (mq__wasm_limit(buf, len, next() % 70000, &out, &outlen) == 0) {
+                good++;
+                free(out);
+            }
+            free(buf);
+        }
+        printf("# %ld of 200000 changed modules accepted\n", good);
+        ok(1, "wasm limit: 200000 changed modules, no sanitizer report, no crash");
+    }
     return tap_done();
 }

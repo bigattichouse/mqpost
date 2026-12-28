@@ -233,7 +233,8 @@ mqmail take BOX            prints the path of the claimed message (nothing: empt
 mqmail finish PATH | return PATH
 mqmail watch BOX [--timeout SECS]   waits for a message, prints its path in new/, exits
 mqmail count BOX | ls BOX | show PATH | header PATH NAME | body PATH
-mqmail dispatch [-j N]     runs the functions
+mqmail dispatch [-j N] [--once] [--runtime PATH]   runs the functions
+mqmail keygen FILE | pubkey FILE | sign FILE < message
 mqmail clean BOX --older-than SECS   prints the number removed
 ```
 
@@ -251,6 +252,29 @@ The C API is in `include/mqmail.h`; the command is a thin layer over it
   no empty part, no `.` or `..`, no percent-encoding (REQ-042).
 - Signatures: Ed25519 over the headers (without `Signature:`) and the body;
   Monocypher (CC0 or BSD) as one vendored C file. **Open:** key rotation.
+
+**Signatures as built (2026-12-27):**
+
+- **The signed bytes** are the whole message with the one line
+  `Signature: ed25519:BASE64` taken out, byte for byte. The signature is
+  Ed25519 (RFC 8032, SHA-512: Monocypher's `optional/monocypher-ed25519`)
+  of those bytes; BASE64 is the 64 bytes in standard base64.
+- **Keys:** a secret key is the base64 of a 32-byte seed in a file of
+  mode 0600; a public key is the base64 of 32 bytes. `mqmail keygen FILE`
+  makes a secret key and prints its public key; `mqmail sign FILE <
+  message` adds `Date:` and `Message-ID:` when they are missing and then
+  the `Signature:` line; `mqmail send --raw` delivers it.
+- **A mailbox with `signatures=yes`** accepts only `mq_deliver` of a
+  message with `Date:`, `Message-ID:`, and a good signature from a key in
+  `keys=` (REQ-061); `mq_send` to it is refused, because it can not sign.
+  mqmail never adds a header to a signed message.
+- **Replays** (REQ-094): the mailbox keeps the folder `got/`, with one
+  file per Message-ID that it accepted, named by the BLAKE2b-256 of the
+  ID and made with `O_EXCL`, so two copies at the same time can not both
+  pass. `mqmail clean` does not remove `got/`: a replay must fail also
+  after a clean (see risks.md).
+- Vendored in `vendor/monocypher/` (4.0.3, SHA-512 checked against
+  monocypher.org), with its licence.
 
 ## Prior art
 

@@ -4,9 +4,11 @@
  * 2 usage, 3 refused, 4 unsafe.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "mqmail.h"
 
@@ -25,7 +27,8 @@ static int usage(void)
         "       mqmail finish PATH | return PATH\n"
         "       mqmail count BOX [--ephemeral]\n"
         "       mqmail show PATH | header PATH NAME | body PATH\n"
-        "       mqmail dispatch [-j N] [--once] [--runtime PATH]\n");
+        "       mqmail dispatch [-j N] [--once] [--runtime PATH]\n"
+        "       mqmail keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n");
     return 2;
 }
 
@@ -302,6 +305,75 @@ static int cmd_read(const char *cmd, int argc, char **argv)
     return fflush(stdout) == 0 ? 0 : 1;
 }
 
+/* Read a secret key file: it must be of this user, with no access for
+ * others. */
+static int read_secret(const char *file, char *out, size_t outlen)
+{
+    FILE *f;
+    int fd = open(file, O_RDONLY | O_NOFOLLOW);
+    size_t n;
+    struct stat st;
+
+    if (fd < 0)
+        return MQ_ERR;
+    if (fstat(fd, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & 077) != 0) {
+        close(fd);
+        return MQ_EUNSAFE;
+    }
+    f = fdopen(fd, "r");
+    if (f == NULL) {
+        close(fd);
+        return MQ_ERR;
+    }
+    n = fread(out, 1, outlen - 1, f);
+    fclose(f);
+    out[n] = '\0';
+    return MQ_OK;
+}
+
+static int cmd_keys(const char *cmd, int argc, char **argv)
+{
+    char secret[128], pub[64];
+    int rc;
+
+    if (argc != 1)
+        return usage();
+    if (strcmp(cmd, "keygen") == 0) {
+        FILE *f;
+        int fd;
+        if ((rc = mq_keygen(secret, sizeof secret, pub, sizeof pub)) != MQ_OK)
+            return exit_code(rc, "keygen");
+        fd = open(argv[0], O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd < 0 || (f = fdopen(fd, "w")) == NULL)
+            return exit_code(MQ_ERR, argv[0]);
+        fprintf(f, "%s\n", secret);
+        if (fclose(f) != 0)
+            return exit_code(MQ_ERR, argv[0]);
+        printf("%s\n", pub);
+        return 0;
+    }
+    if ((rc = read_secret(argv[0], secret, sizeof secret)) != MQ_OK)
+        return exit_code(rc, argv[0]);
+    if (strcmp(cmd, "pubkey") == 0) {
+        if ((rc = mq_public_key(secret, pub, sizeof pub)) != MQ_OK)
+            return exit_code(rc, argv[0]);
+        printf("%s\n", pub);
+        return 0;
+    } else {
+        char *msg, *out;
+        size_t len, outlen;
+        if ((rc = read_all(stdin, &msg, &len)) != MQ_OK)
+            return exit_code(rc, "the input");
+        rc = mq_sign(secret, msg, len, &out, &outlen);
+        free(msg);
+        if (rc != MQ_OK)
+            return exit_code(rc, "sign");
+        fwrite(out, 1, outlen, stdout);
+        free(out);
+        return fflush(stdout) == 0 ? 0 : 1;
+    }
+}
+
 static int cmd_dispatch(int argc, char **argv)
 {
     const char *runtime = getenv("MQMAIL_RUNTIME");
@@ -338,6 +410,8 @@ int main(int argc, char **argv)
         return cmd_send(argc, argv);
     if (strcmp(cmd, "dispatch") == 0)
         return cmd_dispatch(argc, argv);
+    if (strcmp(cmd, "keygen") == 0 || strcmp(cmd, "pubkey") == 0 || strcmp(cmd, "sign") == 0)
+        return cmd_keys(cmd, argc, argv);
     if (strcmp(cmd, "take") == 0 || strcmp(cmd, "count") == 0 ||
         strcmp(cmd, "watch") == 0 || strcmp(cmd, "clean") == 0)
         return box_cmd(cmd, argc, argv);

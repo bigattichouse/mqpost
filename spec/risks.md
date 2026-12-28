@@ -69,3 +69,5 @@ to the design.
 | A false sender | An action from an attacker | Ed25519 signatures, listed keys only, checked before `new/` | REQ-061 |
 | A replay of a good signed message | The action runs again | A `Message-ID` that the mailbox already got is refused | REQ-094 |
 | A stolen key | Signed false messages | **Open:** key rotation and revocation (design.md) | — |
+| `got/` grows with each signed message | The disk fills slowly | **Accepted** for now: about 100 bytes a message; it must stay for the replay check | REQ-094 |
+| A bug in the vendored crypto | False signatures pass | Monocypher (audited, maintained), its SHA-512 checked at the vendor step; the RFC 8032 test vector in the tests | REQ-061 |

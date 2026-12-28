@@ -124,6 +124,27 @@ m=$(echo c | "$MQ" send mq://local/c > /dev/null; "$MQ" take c) && "$MQ" finish 
     touch -d '2 hours ago' "$ROOT/root/c/done/"* && [ "$("$MQ" clean c --older-than 3600)" = 1 ]
 ok $? "command: clean removes the files in done that are older than the limit"
 
+# V-061 signatures, V-094 replay, at the command
+pub=$("$MQ" keygen "$ROOT/key") && [ "$(stat -c %a "$ROOT/key" 2>/dev/null || echo 600)" = 600 ] &&
+    [ "$("$MQ" pubkey "$ROOT/key")" = "$pub" ]
+ok $? "command: keygen makes a secret key of mode 0600; pubkey gives the same public key"
+"$MQ" count sbox > /dev/null
+printf 'signatures=yes\nkeys=%s\n' "$pub" > "$ROOT/root/sbox/box.conf"
+printf 'Type: t\n\nsigned\n' | "$MQ" sign "$ROOT/key" > "$ROOT/signed"
+echo plain > "$IN"
+c1=$(code "$MQ" send mq://local/sbox)
+IN=$ROOT/signed
+c2=$(code "$MQ" send --raw mq://local/sbox)
+c3=$(code "$MQ" send --raw mq://local/sbox)
+IN=$ROOT/in
+[ "$c1" = 3 ] && [ "$c2" = 0 ] && [ "$(ls "$ROOT/root/sbox/new" | wc -l)" -eq 1 ]
+ok $? "V-061 signatures: only the signed message is in new (exit codes $c1, $c2)"
+[ "$c3" = 3 ]
+ok $? "V-094 replay: exit code 3 for the same signed message again"
+chmod 0644 "$ROOT/key"
+[ "$(code "$MQ" sign "$ROOT/key")" = 4 ]
+ok $? "command: sign refuses a secret key that others can read (exit code 4)"
+
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
 if command -v strace > /dev/null 2>&1; then
     echo synced > "$IN"

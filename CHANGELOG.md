@@ -43,6 +43,12 @@ All important changes to mqmail are in this file. The format is
 - An example function (examples/add.c) and test modules in tests/wasm.
   `make test WASI_SDK=... IWASM=...` runs the dispatcher tests with the
   real runtime.
+- Signatures: mq_keygen, mq_public_key, mq_sign, and `mqmail keygen`,
+  `pubkey`, and `sign`. A mailbox with signatures=yes accepts only a
+  message with a good Ed25519 signature from a key in keys=, and refuses
+  a Message-ID that it got before (the folder got).
+- Monocypher 4.0.3 in vendor/monocypher, with its licence.
+- The fuzzer also tests the module rewriter of the memory limit.
 
 ### Changed
 

@@ -39,6 +39,9 @@ struct mq_box {
     long time_limit;          /* for a function: seconds (REQ-053) */
     long memory_limit;        /* for a function: bytes (REQ-093) */
     char types[512];          /* box.conf types=: comma-separated, or empty */
+    int signatures;           /* box.conf signatures=yes (REQ-061) */
+    char keys[8192];          /* box.conf keys=: base64, comma-separated */
+    int got_fd;               /* got/: the IDs of signed messages (REQ-094) */
     long last_sec, last_usec; /* the newest name in new/ and cur/ at the open */
 };
 
@@ -178,7 +181,7 @@ static int parse_long(const char *s, long *out)
  * never less safe than its owner wrote. */
 static int read_conf(mq_box *b)
 {
-    char buf[4096];
+    char buf[16384];
     size_t got = 0;
     char *line, *next;
     int fd;
@@ -233,10 +236,13 @@ static int read_conf(mq_box *b)
         if (strcmp(line, "durable") == 0) {
             b->durable = strcmp(eq + 1, "no") != 0;
         } else if (strcmp(line, "signatures") == 0) {
-            if (strcmp(eq + 1, "no") != 0) {
-                errno = ENOTSUP;        /* REQ-061: not built yet */
+            b->signatures = strcmp(eq + 1, "no") != 0;
+        } else if (strcmp(line, "keys") == 0) {
+            if (strlen(eq + 1) >= sizeof b->keys) {
+                errno = EINVAL;
                 return MQ_ERR;
             }
+            strcpy(b->keys, eq + 1);
         } else if (strcmp(line, "types") == 0) {
             if (strlen(eq + 1) >= sizeof b->types) {
                 errno = EINVAL;
@@ -327,6 +333,8 @@ void mq_close(mq_box *box)
             close(box->fd[i]);
     if (box->dirfd >= 0)
         close(box->dirfd);
+    if (box->got_fd >= 0)
+        close(box->got_fd);
     free(box);
 }
 
@@ -353,6 +361,7 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     if (b == NULL)
         return MQ_ERR;
     b->dirfd = -1;
+    b->got_fd = -1;
     for (i = 0; i < F_COUNT; i++)
         b->fd[i] = -1;
     b->durable = !(flags & MQ_EPHEMERAL);
@@ -404,6 +413,8 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
         }
     }
     if ((rc = read_conf(b)) != MQ_OK)
+        goto fail;
+    if (b->signatures && (rc = open_dir(b->dirfd, "got", &b->got_fd)) != MQ_OK)
         goto fail;
 
     /* REQ-081: a send that a crash stopped leaves a file in tmp. */
@@ -635,6 +646,8 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
 
     if (h == NULL)
         h = &none;
+    if (box->signatures)
+        return MQ_EREFUSED;             /* REQ-061: mq_send can not sign */
     hv[0].name = "From";        hv[0].value = h->from;
     hv[1].name = "To";          hv[1].value = h->to;
     hv[2].name = "In-Reply-To"; hv[2].value = h->in_reply_to;
@@ -697,7 +710,7 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
 
 int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
 {
-    char base[MQ_NAME_MAX], head[256], date[40];
+    char base[MQ_NAME_MAX], head[256], date[40], got_name[65] = "";
     const mq_hdr *mid, *type;
     struct timespec ts;
     mq_msg m;
@@ -731,11 +744,34 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
     }
     if (m.count + 2 > MQ_MAX_HEADERS && (!mq__find(&m, "Date") || !mq__find(&m, "Message-ID")))
         return MQ_EREFUSED;
+    if (box->signatures) {
+        /* REQ-061: a good signature from a listed key, on a message that
+         * needs no header from mqmail. REQ-094: a Message-ID that the
+         * mailbox got before is a replay. */
+        const mq_hdr *id = mq__find(&m, "Message-ID");
+        int fd;
+        if (id == NULL || mq__find(&m, "Date") == NULL ||
+            mq__verify(box->keys, msg, len, &m) != 0)
+            return MQ_EREFUSED;
+        mq__id_name(id->value, id->value_len, got_name);
+        fd = openat(box->got_fd, got_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd < 0)
+            return errno == EEXIST ? MQ_EREFUSED : MQ_ERR;
+        if (write(fd, id->value, id->value_len) != (ssize_t)id->value_len ||
+            write(fd, "\n", 1) != 1 || (box->durable && fsync(fd) != 0)) {
+            close(fd);
+            unlinkat(box->got_fd, got_name, 0);
+            return MQ_ERR;
+        }
+        close(fd);
+    }
 
     if ((rc = next_name(box, base, sizeof base)) != MQ_OK)
-        return rc;
-    if (mq__clock(&ts) != 0)
-        return MQ_ERR;
+        goto unget;
+    if (mq__clock(&ts) != 0) {
+        rc = MQ_ERR;
+        goto unget;
+    }
     /* A message keeps its own Date and Message-ID; mqmail adds them when
      * they are missing (REQ-011). */
     if (mq__find(&m, "Date") == NULL) {
@@ -747,14 +783,16 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
         hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s@mqmail>\n", base);
 
     buf = malloc(hl + len + 1);
-    if (buf == NULL)
-        return MQ_ERR;
+    if (buf == NULL) {
+        rc = MQ_ERR;
+        goto unget;
+    }
     memcpy(buf, head, hl);
     memcpy(buf + hl, msg, len);
     rc = write_message(box, base, buf, hl + len);
     free(buf);
     if (rc != MQ_OK)
-        return rc;
+        goto unget;
     if (mid != NULL) {
         if (id != NULL && idlen > 0) {
             if (mid->value_len >= idlen) {
@@ -767,6 +805,15 @@ int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
         return MQ_OK;
     }
     return copy_id(base, id, idlen);
+
+unget:
+    /* Not delivered: the same message may come again. */
+    if (got_name[0] != '\0') {
+        int saved = errno;
+        unlinkat(box->got_fd, got_name, 0);
+        errno = saved;
+    }
+    return rc;
 }
 
 /* The smallest name in a folder; with a lease, only the files whose lease

@@ -5,7 +5,8 @@ CFLAGS  ?= -O2
 STD     := -std=c99 -pedantic -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -Iinclude
 SRC     := $(wildcard src/*.c)
 LIBSRC  := $(filter-out src/main.c,$(SRC))
-LIBOBJ  := $(LIBSRC:src/%.c=build/%.o)
+VENDOR  := vendor/monocypher/monocypher.c vendor/monocypher/monocypher-ed25519.c
+LIBOBJ  := $(LIBSRC:src/%.c=build/%.o) $(VENDOR:vendor/monocypher/%.c=build/vendor/%.o)
 SPEC    := spec/requirements.req
 EARS    ?= ears
 
@@ -15,6 +16,15 @@ all: build/mqmail build/libmqmail.a
 build/%.o: src/%.c include/mqmail.h
 	@mkdir -p build
 	$(CC) $(STD) $(CFLAGS) -c $< -o $@
+
+# Monocypher (vendored, spec/design.md): its own flags are the same.
+build/vendor/%.o: vendor/monocypher/%.c vendor/monocypher/monocypher.h
+	@mkdir -p build/vendor
+	$(CC) $(STD) $(CFLAGS) -Ivendor/monocypher -c $< -o $@
+
+build/sign.o: src/sign.c include/mqmail.h src/internal.h
+	@mkdir -p build
+	$(CC) $(STD) $(CFLAGS) -Ivendor/monocypher -c $< -o $@
 
 build/libmqmail.a: $(LIBOBJ)
 	@mkdir -p build
@@ -29,17 +39,17 @@ SAN     := -fsanitize=address,undefined -fno-sanitize-recover=all -g
 
 build/tests/%: tests/%.c tests/tap.h src/internal.h build/libmqmail.a
 	@mkdir -p build/tests
-	$(CC) $(STD) $(CFLAGS) -Isrc -o $@ $< build/libmqmail.a
+	$(CC) $(STD) $(CFLAGS) -Isrc -Ivendor/monocypher -o $@ $< build/libmqmail.a
 
 # V-031: the watch test with the poll fallback only.
-build/tests/test_watch_poll: tests/test_watch.c tests/tap.h $(LIBSRC) src/internal.h include/mqmail.h
+build/tests/test_watch_poll: tests/test_watch.c tests/tap.h $(LIBSRC) $(VENDOR) src/internal.h include/mqmail.h
 	@mkdir -p build/tests
-	$(CC) $(STD) $(CFLAGS) -DMQ_POLL_ONLY -Isrc -o $@ tests/test_watch.c $(LIBSRC)
+	$(CC) $(STD) $(CFLAGS) -DMQ_POLL_ONLY -Isrc -Ivendor/monocypher -o $@ tests/test_watch.c $(LIBSRC) $(VENDOR)
 
 # V-086: the parser with the sanitizers, in a build of its own.
-build/tests/fuzz_parse: tests/fuzz_parse.c src/message.c src/address.c src/internal.h
+build/tests/fuzz_parse: tests/fuzz_parse.c src/message.c src/address.c src/wasmlimit.c src/internal.h
 	@mkdir -p build/tests
-	$(CC) $(STD) $(CFLAGS) $(SAN) -Isrc -o $@ tests/fuzz_parse.c src/message.c src/address.c
+	$(CC) $(STD) $(CFLAGS) $(SAN) -Isrc -o $@ tests/fuzz_parse.c src/message.c src/address.c src/wasmlimit.c
 
 # WebAssembly modules: the examples and the modules of the dispatcher
 # tests (V-050 to V-054, V-093). With WASI_SDK and IWASM set, make test

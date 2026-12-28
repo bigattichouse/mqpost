@@ -24,8 +24,15 @@ printf '2\n3\n' | mqmail send mq://local/math/add/2 --reply-to mq://local/me
 ```
 
 **Status:** the mailbox core works: send, take, finish, return, leases,
-limits, watch, bounces, duplicates, the dispatcher, and the command. The
-dispatcher needs a WASI runtime (`iwasm`); signatures are next.
+limits, watch, bounces, duplicates, the dispatcher, signatures, and the
+command. The dispatcher needs a WASI runtime (`iwasm`); messages between
+machines (a courier) are not built yet.
+
+```
+pub=$(mqmail keygen ~/.mqmail.key)        # on the sender
+printf 'signatures=yes\nkeys=%s\n' "$pub" > ~/.local/share/mqmail/inbox/box.conf
+echo hi | mqmail sign ~/.mqmail.key | mqmail send --raw mq://local/inbox
+```
 
 Run `mqmail clean BOX --older-than 604800` from cron to keep `done/` small. `make test` runs the tests (TAP); see `spec/`.
 

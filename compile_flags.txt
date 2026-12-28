@@ -6,3 +6,5 @@
 -Wextra
 -Isrc
 -I../src
+-Ivendor/monocypher
+-I../vendor/monocypher

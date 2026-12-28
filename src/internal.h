@@ -68,6 +68,15 @@ size_t mq__count_new(mq_box *box);
 int mq__wasm_limit(const unsigned char *in, size_t len, unsigned long max_pages,
                    unsigned char **out, size_t *outlen);
 
+/* Signatures (sign.c). */
+size_t mq__b64_encode(const unsigned char *in, size_t len, char *out);  /* out: 4*((len+2)/3)+1 */
+int mq__b64_decode(const char *in, size_t len, unsigned char *out, size_t want);
+/* 0 when m (parsed from msg) has a good signature from one of keys (base64,
+ * comma-separated). */
+int mq__verify(const char *keys, const char *msg, size_t len, const mq_msg *m);
+/* The file name for a Message-ID: BLAKE2b-256 in hex. */
+void mq__id_name(const char *id, size_t len, char out[65]);
+
 /* For dispatch.c. */
 int mq__durable_root(char *out, size_t outlen);  /* $MQMAIL_ROOT, else ~/.local/share/mqmail */
 long mq__time_limit(const mq_box *box);
