@@ -1,5 +1,7 @@
 # mqpost
 
+[![ci](https://github.com/bigattichouse/mqpost/actions/workflows/ci.yml/badge.svg)](https://github.com/bigattichouse/mqpost/actions/workflows/ci.yml)
+
 Mailboxes and message queues for functions, in POSIX C.
 
 - **A mailbox is a directory** with Maildir semantics: a sender writes a

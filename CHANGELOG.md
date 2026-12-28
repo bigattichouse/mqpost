@@ -8,6 +8,8 @@ All important changes to mqpost are in this file. The format is
 
 ### Changed
 
+- `make test IWASM=...` takes a relative path to iwasm too (the Makefile
+  makes it absolute); before, the dispatcher tests failed with exit 127.
 - The project is mqpost now; it was mqmail (and before that, mqbox). The
   command, the library (libmqpost.a, mqpost.h), the macros (MQPOST_*),
   the environment (MQPOST_ROOT, MQPOST_RUNTIME), the ephemeral root
@@ -18,6 +20,8 @@ All important changes to mqpost are in this file. The format is
 
 ### Added
 
+- The MIT licence (LICENSE), and a GitHub Actions workflow that runs
+  `make` and `make test` with gcc and with clang.
 - An outbox checks the signature of each signed message, at the send
   and when the courier takes it, with the `key =` lines of hosts.conf
   (REQ-140 to REQ-142). With no key, a signed message is refused.
@@ -148,3 +152,6 @@ and a test. See doc/plan.md for the next steps.
   back the handlers of the caller.
 - `mqpost finish` and `mqpost return` on a wrong path made a mailbox
   there. Now they exit 1.
+
+[Unreleased]: https://github.com/bigattichouse/mqpost/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bigattichouse/mqpost/releases/tag/v0.1.0

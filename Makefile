@@ -120,7 +120,7 @@ valgrind: $(VALGRIND_TESTS:%=build/tests/%)
 
 # Each test program and script prints TAP; a failure fails the target.
 test: export MQPOST_TEST_WASM = $(if $(WASI_SDK),$(CURDIR)/build/wasm)
-test: export MQPOST_TEST_IWASM = $(IWASM)
+test: export MQPOST_TEST_IWASM = $(if $(findstring /,$(IWASM)),$(abspath $(IWASM)),$(IWASM))
 test: all $(TESTBIN) build/tests/test_watch_poll build/tests/fuzz_parse $(WASM)
 	@status=0; \
 	for t in build/tests/test_* build/tests/fuzz_parse; do \
