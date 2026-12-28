@@ -187,9 +187,18 @@ Its stdout is the result, sent to the
 address.
 A run that exits non-zero, or that passes its time limit, returns its
 message.
-A function that fails 3 times in 60 s is paused, with a message to the
-mailbox
-.BR mqmail .
+A returned message waits for its backoff.
+Three failures in a row in 60 s open the breaker of the function (with
+.BR order=skip ,
+of three different messages): it runs no message for its cooldown (10 s,
+two times longer each time, up to 600 s), and then one message decides.
+Each change sends a message to the mailbox
+.BR mqmail ;
+.B mqmail resume
+.I ADDRESS
+closes it by hand.
+Run the dispatcher under the supervisor of the system; see
+.IR doc/mqmail-dispatch.service .
 Up to
 .I N
 functions run at the same time (default 4).

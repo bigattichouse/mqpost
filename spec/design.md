@@ -175,8 +175,15 @@ Supervision (as OTP, with a circuit breaker; decisions 2026-12-28):
   message while the oldest one waits; `order=skip` gives the oldest one
   that does not wait. `mq_watch` wakes when a message is ready, not only
   when one is in `new/`.
-- **The breaker** (REQ-124 to REQ-127): failures of 3 different
-  Message-IDs in 60 s open it. It is the file `.breaker` of the mailbox
+- **The breaker** (REQ-124 to REQ-128): 3 failures in 60 s with no
+  success between them open it. With `order=strict` each failure counts:
+  a failing message holds the queue in that order anyway, so the breaker
+  costs nothing, and a broken function stops in seconds and does not move
+  each message into `dead/`. With `order=skip` only different
+  Message-IDs count (REQ-128), so one bad message among good ones never
+  opens it. (Decision 2026-12-28; the first form, "3 different messages"
+  in each order, almost never opened in the order strict, because there a
+  failing message reaches its try limit before the next one runs.) It is the file `.breaker` of the mailbox
   of the function (`until=` and `cooldown=`), so a restart of the
   dispatcher keeps it. When the cooldown (`cooldown=`, default 10 s) ends,
   one message runs: a success closes the breaker; a failure opens it

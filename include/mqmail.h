@@ -90,6 +90,10 @@ long mq_clean(mq_box *box, long older_than);     /* removes done/ files older th
  * else run until SIGTERM or SIGINT. root NULL: the durable root. */
 int mq_dispatch(const char *root, const char *runtime, int jobs, int once);
 
+/* Close the breaker of the function at uri (REQ-127). MQ_EMPTY: it was
+ * not open. */
+int mq_resume(const char *root, const char *uri);
+
 /* Signatures (REQ-061, REQ-110). Keys are "ALG:BASE64" ("ed25519:..."):
  * a secret key holds the seed; each buffer at least 64 bytes. mq_sign
  * signs a whole message: it adds Date and Message-ID when they are

@@ -12,6 +12,7 @@ case $what in
     add)  echo $(($1 + $2)) ;;
     loop) while :; do :; done ;;
     fail) exit 1 ;;
+    failon) [ "$1" = bad ] && exit 1; echo "ok $1" ;;
     env)  export -p ;;
     dir)  echo "$dir"; pwd ;;
     args) for a in "$@"; do echo "[$a]"; done ;;

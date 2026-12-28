@@ -771,8 +771,8 @@ Requirement REQ-123 [state]:
     Expect the second message.
 
 Requirement REQ-124 [event]:
-  When a function fails for 3 different messages in 60 s, the dispatcher shall open the breaker of the function.
-  Because a function that fails for each message must stop, but one bad message must not stop it.
+  When a function fails 3 times in 60 s with no success between the failures, the dispatcher shall open the breaker of the function.
+  Because a function that fails for each message must stop, and must not move each message into the folder dead.
   Level: system.
 
   Verify V-124 breaker-open:
@@ -780,7 +780,18 @@ Requirement REQ-124 [event]:
     When the dispatcher runs the function.
     Expect an open breaker.
     Expect a message in the mailbox "mqmail".
-    Expect no open breaker after 3 (exact) failures of one message.
+    Expect no message in the folder dead.
+
+Requirement REQ-128 [state]:
+  While a mailbox has the order skip, the dispatcher shall count only the failures of different messages for the breaker.
+  Because one bad message among good messages must not stop the function.
+  Level: system.
+
+  Verify V-128 breaker-one-message:
+    Given a mailbox with the order skip, a function that fails for one message, and messages that it runs well.
+    When the dispatcher runs the function until the bad message is in the folder dead.
+    Expect no open breaker.
+    Expect each good message in the folder done.
 
 Requirement REQ-125 [event]:
   When the cooldown of an open breaker ends, the dispatcher shall run one message of the function.

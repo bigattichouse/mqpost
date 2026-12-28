@@ -40,6 +40,7 @@ struct mq_box {
     long reserve;             /* percent of the file system that stays free (REQ-131) */
     long max_age;
     long time_limit;          /* for a function: seconds (REQ-053) */
+    long cooldown;            /* for a function: the first cooldown of its breaker (REQ-124) */
     long memory_limit;        /* for a function: bytes (REQ-093) */
     char types[512];          /* box.conf types=: comma-separated, or empty */
     int signatures;           /* box.conf signatures=yes (REQ-061) */
@@ -243,6 +244,7 @@ static int read_conf(mq_box *b)
         NUMBER("backoff_limit", backoff_limit)
         NUMBER("max_age", max_age)
         NUMBER("time_limit", time_limit)
+        NUMBER("cooldown", cooldown)
         NUMBER("memory_limit", memory_limit)
 #undef NUMBER
         if (strcmp(line, "durable") == 0) {
@@ -419,6 +421,7 @@ int mq_open(const char *root, const char *name, int flags, mq_box **out)
     b->backoff = 1;
     b->backoff_limit = 300;
     b->time_limit = 10;
+    b->cooldown = 10;
     b->memory_limit = 64L * 1024 * 1024;
     n = snprintf(b->path, sizeof b->path, "%s/%s", root, name);
     if (n < 0 || (size_t)n >= sizeof b->path) {
@@ -1519,6 +1522,16 @@ long mq_clean(mq_box *box, long older_than)
 long mq__time_limit(const mq_box *box)
 {
     return box->time_limit;
+}
+
+int mq__order_skip(const mq_box *box)
+{
+    return box->order_skip;
+}
+
+long mq__cooldown(const mq_box *box)
+{
+    return box->cooldown > 0 ? box->cooldown : 1;
 }
 
 long mq__memory_limit(const mq_box *box)

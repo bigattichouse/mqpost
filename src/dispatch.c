@@ -12,8 +12,9 @@
  * message returns (REQ-054). One worker process per function: one message
  * at a time, in order; up to `jobs` functions at the same time.
  *
- * Supervision: a function that fails 3 times in 60 s is paused until the
- * dispatcher restarts, and a message goes to the mailbox "mqmail".
+ * Supervision: failures of 3 different messages in 60 s open the breaker
+ * of the function; after its cooldown, one message decides; each change
+ * sends a message to the mailbox "mqmail" (REQ-124 to REQ-127).
  */
 #include <dirent.h>
 #include <errno.h>
@@ -35,7 +36,8 @@
 #define FAIL_COUNT      3
 #define FAIL_WINDOW     60
 #define WORKER_IDLE_MS  2000
-#define EXIT_PAUSED     3
+#define EXIT_OPEN       3
+#define BREAKER_CAP     600
 
 static volatile sig_atomic_t stopping;
 
@@ -69,7 +71,6 @@ typedef struct {
     int arity;
     char box[128];
     pid_t worker;       /* 0: none */
-    int paused;
     mq_box *handle;     /* the parent's handle, to look for messages */
 } fn_entry;
 
@@ -121,7 +122,8 @@ static int function_of(const char *root, const char *name, fn_entry *f)
     memcpy(f->service, name, (size_t)(d1 - name));
     memcpy(f->function, d1 + 1, (size_t)(d2 - d1 - 1));
     f->arity = arity;
-    snprintf(f->box, sizeof f->box, "%s", name);
+    if ((size_t)snprintf(f->box, sizeof f->box, "%s", name) >= sizeof f->box)
+        return 0;
     if (!mq__valid_part(f->service, strlen(f->service), sizeof f->service) ||
         !mq__valid_part(f->function, strlen(f->function), sizeof f->function))
         return 0;
@@ -410,7 +412,66 @@ static void reply(const char *root, const fn_entry *f, const char *path,
     mq_close(dst);
 }
 
-static void notify_paused(const char *root, const fn_entry *f)
+/* The breaker of a function (REQ-124 to REQ-127): the file .breaker in
+ * its mailbox, with until= (the end of the cooldown, in seconds since
+ * 1970) and cooldown= (seconds). A restart of the dispatcher keeps it. */
+static int breaker_path(const char *root, const char *box, char *out, size_t len)
+{
+    return (size_t)snprintf(out, len, "%s/%s/.breaker", root, box) < len ? 0 : -1;
+}
+
+static int breaker_read(const char *root, const char *box, long *until, long *cooldown)
+{
+    char p[4200], line[64];
+    FILE *f;
+
+    *until = 0;
+    *cooldown = 0;
+    if (breaker_path(root, box, p, sizeof p) != 0 || (f = fopen(p, "r")) == NULL)
+        return 0;
+    while (fgets(line, sizeof line, f) != NULL) {
+        if (strncmp(line, "until=", 6) == 0)
+            *until = strtol(line + 6, NULL, 10);
+        else if (strncmp(line, "cooldown=", 9) == 0)
+            *cooldown = strtol(line + 9, NULL, 10);
+    }
+    fclose(f);
+    return 1;
+}
+
+static void breaker_write(const char *root, const char *box, long until, long cooldown)
+{
+    char p[4200], tmp[4300];
+    FILE *f;
+
+    if (breaker_path(root, box, p, sizeof p) != 0 ||
+        (size_t)snprintf(tmp, sizeof tmp, "%s.%ld", p, (long)getpid()) >= sizeof tmp)
+        return;
+    if ((f = fopen(tmp, "w")) == NULL)
+        return;
+    fprintf(f, "until=%ld\ncooldown=%ld\n", until, cooldown);
+    if (fclose(f) != 0 || rename(tmp, p) != 0)
+        unlink(tmp);
+}
+
+static int breaker_clear(const char *root, const char *box)
+{
+    char p[4200];
+
+    return breaker_path(root, box, p, sizeof p) == 0 && unlink(p) == 0 ? MQ_OK : MQ_EMPTY;
+}
+
+static long wall_now(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (long)ts.tv_sec;
+}
+
+/* A notice to the mailbox mqmail, for a person. */
+static void notify(const char *root, const char *service, const char *function, int arity,
+                   const char *state, long cooldown)
 {
     char body[512];
     mq_headers h;
@@ -420,46 +481,78 @@ static void notify_paused(const char *root, const fn_entry *f)
         return;
     memset(&h, 0, sizeof h);
     h.from = "mq://local/mqmail";
-    h.type = "mqmail.paused";
-    snprintf(body, sizeof body,
-             "function: mq://local/%s/%s/%d\nreason: %d failures in %d s\n",
-             f->service, f->function, f->arity, FAIL_COUNT, FAIL_WINDOW);
+    h.type = "mqmail.breaker";
+    if (cooldown > 0)
+        snprintf(body, sizeof body, "function: mq://local/%s/%s/%d\nbreaker: %s\ncooldown: %ld\n",
+                 service, function, arity, state, cooldown);
+    else
+        snprintf(body, sizeof body, "function: mq://local/%s/%s/%d\nbreaker: %s\n",
+                 service, function, arity, state);
     mq_send(b, &h, body, strlen(body), NULL, 0);
     mq_close(b);
 }
 
-static int dispatch_one(const char *runtime, const char *root, mq_box *box, const char *path,
-                     const char *boxname)
+int mq_resume(const char *root, const char *uri)
 {
-    fn_entry f;
+    char rootbuf[4096];
+    mq_address a;
+    int rc;
+
+    if (mq_parse_address(uri, &a) != MQ_OK || a.arity < 0)
+        return MQ_EREFUSED;
+    if (root == NULL) {
+        if (mq__durable_root(rootbuf, sizeof rootbuf) != MQ_OK)
+            return MQ_ERR;
+        root = rootbuf;
+    }
+    rc = breaker_clear(root, a.mailbox);
+    if (rc == MQ_OK)
+        notify(root, a.service, a.function, a.arity, "closed by hand", 0);
+    return rc;
+}
+
+/* Run one message; its Message-ID goes into id. */
+static int dispatch_one(const char *runtime, const char *root, mq_box *box, const char *path,
+                        const fn_entry *f, char *id, size_t idlen)
+{
     char **args = NULL, *body = NULL, *result = NULL;
     size_t len = 0;
     int rc;
 
-    if (!function_of(root, boxname, &f))
-        return MQ_ERR;
-    if (message_args(path, f.arity, &args, &body) != 0) {
+    if (mq_header(path, "Message-ID", id, idlen) != MQ_OK) {
+        const char *base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+        size_t n = strlen(base);
+        if (n >= idlen)
+            n = idlen - 1;
+        memcpy(id, base, n);        /* a file with no Message-ID: its name */
+        id[n] = '\0';
+    }
+    if (message_args(path, f->arity, &args, &body) != 0) {
         mq_return(box, path);
         return RUN_FAIL;
     }
-    rc = run_module(runtime, root, &f, args, mq__time_limit(box), mq__memory_limit(box),
+    rc = run_module(runtime, root, f, args, mq__time_limit(box), mq__memory_limit(box),
                     &result, &len);
     free(args);
     free(body);
     if (rc == RUN_OK) {
-        reply(root, &f, path, result, len);
+        reply(root, f, path, result, len);
         free(result);
         mq_finish(box, path);
     } else {
-        mq_return(box, path);       /* REQ-054 */
+        mq_return(box, path);       /* REQ-054, with its backoff (REQ-120) */
     }
     return rc;
 }
 
-/* A worker: the messages of one function, one at a time, in order. */
-static int worker(const char *runtime, const char *root, const fn_entry *f, int once)
+#define FAIL_IDS 16
+
+/* A worker: the messages of one function, one at a time, in order. With
+ * probe, the breaker is half open: one message decides (REQ-125). */
+static int worker(const char *runtime, const char *root, const fn_entry *f, int once, int probe)
 {
-    long fails[FAIL_COUNT] = { 0 };
+    char ids[FAIL_IDS][256];
+    long when[FAIL_IDS];
     int nfail = 0;
     mq_box *box;
     long idle_since = now_ms();
@@ -467,10 +560,10 @@ static int worker(const char *runtime, const char *root, const fn_entry *f, int 
     if (mq_open(root, f->box, 0, &box) != MQ_OK)
         return 1;
     while (!stopping) {
-        char path[4096];
+        char path[4096], id[256];
         int rc = mq_take(box, path, sizeof path);
         if (rc == MQ_EMPTY) {
-            if (once || now_ms() - idle_since >= WORKER_IDLE_MS)
+            if (once || probe || now_ms() - idle_since >= WORKER_IDLE_MS)
                 break;
             mq_watch(box, 500);
             continue;
@@ -480,17 +573,50 @@ static int worker(const char *runtime, const char *root, const fn_entry *f, int 
             return 1;
         }
         idle_since = now_ms();
-        rc = dispatch_one(runtime, root, box, path, f->box);
+        rc = dispatch_one(runtime, root, box, path, f, id, sizeof id);
+        if (rc == RUN_OK)
+            nfail = 0;                  /* a success ends the run of failures */
+        if (probe) {
+            long until, cooldown;
+            breaker_read(root, f->box, &until, &cooldown);
+            if (rc == RUN_OK) {
+                breaker_clear(root, f->box);
+                notify(root, f->service, f->function, f->arity, "closed", 0);
+                probe = 0;
+                continue;
+            }
+            /* REQ-126: two times longer, up to the cap. */
+            cooldown = cooldown > 0 ? cooldown * 2 : mq__cooldown(box);
+            if (cooldown > BREAKER_CAP)
+                cooldown = BREAKER_CAP;
+            breaker_write(root, f->box, wall_now() + cooldown, cooldown);
+            notify(root, f->service, f->function, f->arity, "open", cooldown);
+            mq_close(box);
+            return EXIT_OPEN;
+        }
         if (rc != RUN_OK) {
-            struct timespec ts;
-            clock_gettime(CLOCK_MONOTONIC, &ts);
-            fails[nfail % FAIL_COUNT] = (long)ts.tv_sec;
+            /* REQ-124: 3 failures in 60 s with no success between them;
+             * with order=skip, of 3 different messages (REQ-128). */
+            long t = wall_now();
+            int i, distinct = 0, skip = mq__order_skip(box);
+            snprintf(ids[nfail % FAIL_IDS], sizeof ids[0], "%s", id);
+            when[nfail % FAIL_IDS] = t;
             nfail++;
-            if (nfail >= FAIL_COUNT &&
-                (long)ts.tv_sec - fails[nfail % FAIL_COUNT] <= FAIL_WINDOW) {
-                notify_paused(root, f);
+            for (i = 0; i < nfail && i < FAIL_IDS; i++) {
+                int j, seen = 0;
+                if (t - when[i] > FAIL_WINDOW)
+                    continue;
+                for (j = 0; skip && j < i; j++)
+                    if (t - when[j] <= FAIL_WINDOW && strcmp(ids[j], ids[i]) == 0)
+                        seen = 1;
+                distinct += !seen;
+            }
+            if (distinct >= FAIL_COUNT) {
+                long cooldown = mq__cooldown(box);
+                breaker_write(root, f->box, t + cooldown, cooldown);
+                notify(root, f->service, f->function, f->arity, "open", cooldown);
                 mq_close(box);
-                return EXIT_PAUSED;
+                return EXIT_OPEN;
             }
         }
     }
@@ -537,10 +663,8 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
                 if (fns[i].worker == w) {
                     fns[i].worker = 0;
                     running--;
-                    if (WIFEXITED(status) && WEXITSTATUS(status) == EXIT_PAUSED) {
-                        fns[i].paused = 1;
-                        fprintf(stderr, "mqmail dispatch: %s: paused\n", fns[i].box);
-                    }
+                    if (WIFEXITED(status) && WEXITSTATUS(status) == EXIT_OPEN)
+                        fprintf(stderr, "mqmail dispatch: %s: the breaker is open\n", fns[i].box);
                 }
         }
         if (stopping)
@@ -550,8 +674,14 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
          * parent opens each mailbox one time: an open reads the folders. */
         n = scan(root, fns, n);
         for (i = 0; i < n; i++) {
+            long until, cooldown;
+            int probe;
             pid_t pid;
-            if (fns[i].paused || fns[i].worker != 0)
+            if (fns[i].worker != 0)
+                continue;
+            /* An open breaker: wait for the end of its cooldown. */
+            probe = breaker_read(root, fns[i].box, &until, &cooldown);
+            if (probe && until > wall_now())
                 continue;
             if (fns[i].handle == NULL && mq_open(root, fns[i].box, 0, &fns[i].handle) != MQ_OK) {
                 fns[i].handle = NULL;
@@ -564,7 +694,7 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
                 continue;
             pid = fork();
             if (pid == 0)
-                _exit(worker(rt, root, &fns[i], once));
+                _exit(worker(rt, root, &fns[i], once, probe));
             if (pid > 0) {
                 fns[i].worker = pid;
                 running++;

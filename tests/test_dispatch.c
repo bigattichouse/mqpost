@@ -108,6 +108,127 @@ static double now_s(void)
 
 /* The dispatcher as a daemon: it runs a message that comes after its
  * start, and ends on SIGTERM. -j 2 runs two functions at the same time. */
+/* The text of ROOT/BOX/.breaker, into out; 0 if there is none. */
+static int breaker_text(const char *box, char *out, size_t len)
+{
+    char p[4096];
+    FILE *f;
+    size_t n;
+
+    snprintf(p, sizeof p, "%s/%s/.breaker", root, box);
+    if ((f = fopen(p, "r")) == NULL)
+        return 0;
+    n = fread(out, 1, len - 1, f);
+    out[n] = '\0';
+    fclose(f);
+    return 1;
+}
+
+static void breaker_set(const char *box, long until_from_now, long cooldown)
+{
+    char p[4096], text[128];
+    struct timespec now;
+
+    clock_gettime(CLOCK_REALTIME, &now);
+    snprintf(p, sizeof p, "%s/%s/.breaker", root, box);
+    snprintf(text, sizeof text, "until=%ld\ncooldown=%ld\n", (long)now.tv_sec + until_from_now, cooldown);
+    write_text(p, text);
+}
+
+/* The number of notices in the mailbox mqmail whose body has want. */
+static int notices(const char *want)
+{
+    char p[4096], f[4400], *body;
+    size_t n;
+    DIR *d;
+    struct dirent *e;
+    int count = 0;
+
+    snprintf(p, sizeof p, "%s/mqmail/new", root);
+    if ((d = opendir(p)) == NULL)
+        return 0;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.')
+            continue;
+        snprintf(f, sizeof f, "%s/%s", p, e->d_name);
+        if (mq_body(f, &body, &n) == MQ_OK) {
+            if (strstr(body, want) != NULL)
+                count++;
+            free(body);
+        }
+    }
+    closedir(d);
+    return count;
+}
+
+/* V-124 to V-127. */
+static void breaker_tests(void)
+{
+    char text[256], name[512], p[4096];
+    mq_box *b;
+    int i;
+
+    /* V-124: a function that fails for each of 3 messages. */
+    module("bad", "fail", "fail\n");
+    b = function_box("mq://local/bad/fail/0", NOLIMIT "try_limit=10\nbackoff=0\ncooldown=10\n");
+    for (i = 0; i < 3; i++)
+        call(b, "", NULL, NULL, 0);
+    mq_dispatch(root, runtime, 1, 1);
+    ok(breaker_text("bad.fail.0", text, sizeof text) && strstr(text, "cooldown=10") != NULL,
+       "V-124 breaker-open: an open breaker after 3 failures in a row");
+    ok(notices("mq://local/bad/fail/0\nbreaker: open") == 1, "V-124 breaker-open: a message in the mailbox mqmail");
+    ok(count_in(root, "bad.fail.0", "dead") == 0 && count_in(root, "bad.fail.0", "new") == 3,
+       "V-124 breaker-open: no message in dead; the messages wait while it is open");
+    mq_close(b);
+
+    /* V-128: order=skip, one bad message among good ones. */
+    module("one", "pick", "failon\n");
+    b = function_box("mq://local/one/pick/1", NOLIMIT "order=skip\ntry_limit=4\nbackoff=0\n");
+    call(b, "bad\n", NULL, NULL, 0);
+    for (i = 0; i < 4; i++)
+        call(b, "good\n", NULL, NULL, 0);
+    mq_dispatch(root, runtime, 1, 1);
+    ok(!breaker_text("one.pick.1", text, sizeof text), "V-128 breaker-one-message: no open breaker");
+    ok(count_in(root, "one.pick.1", "done") == 4 && only_in(root, "one.pick.1", "dead", name, sizeof name) &&
+       strstr(name, ",T=5") != NULL,
+       "V-128 breaker-one-message: each good message in done, the bad one in dead at its try limit");
+    mq_close(b);
+
+    /* V-125: the cooldown ended, and the function works now. */
+    module("bad", "fail", "args\n");
+    breaker_set("bad.fail.0", -1, 1);
+    mq_dispatch(root, runtime, 1, 1);
+    ok(!breaker_text("bad.fail.0", text, sizeof text), "V-125 breaker-half-open: a closed breaker after a good try");
+    ok(notices("mq://local/bad/fail/0\nbreaker: closed") == 1, "V-125 breaker-half-open: a message in the mailbox mqmail");
+    ok(count_in(root, "bad.fail.0", "new") == 0 && count_in(root, "bad.fail.0", "done") == 3,
+       "V-125 breaker-half-open: the waiting messages run after the breaker closes");
+
+    /* V-126: the try after a cooldown of 10 s fails. */
+    module("bad", "fail", "fail\n");
+    b = function_box("mq://local/bad/fail/0", NOLIMIT "try_limit=10\nbackoff=0\n");
+    call(b, "", NULL, NULL, 0);
+    breaker_set("bad.fail.0", -1, 10);
+    mq_dispatch(root, runtime, 1, 1);
+    ok(breaker_text("bad.fail.0", text, sizeof text) && strstr(text, "cooldown=20") != NULL,
+       "V-126 breaker-growth: a cooldown of 20 s after a failed try");
+    breaker_set("bad.fail.0", -1, 400);
+    mq_dispatch(root, runtime, 1, 1);
+    ok(breaker_text("bad.fail.0", text, sizeof text) && strstr(text, "cooldown=600") != NULL,
+       "V-126 breaker-growth: no more than 600 s");
+    mq_close(b);
+
+    /* V-127 */
+    ok(mq_resume(root, "mq://local/bad/fail/0") == MQ_OK && !breaker_text("bad.fail.0", text, sizeof text),
+       "V-127 resume: a closed breaker");
+    ok(mq_resume(root, "mq://local/bad/fail/0") == MQ_EMPTY && mq_resume(root, "mq://local/notes") == MQ_EREFUSED,
+       "V-127 resume: MQ_EMPTY when it is closed; a mailbox that is not a function is refused");
+
+    snprintf(p, sizeof p, "%s/functions/bad/fail.wasm", root);
+    unlink(p);                          /* not a function for the next tests */
+    snprintf(p, sizeof p, "%s/functions/one/pick.wasm", root);
+    unlink(p);
+}
+
 static void daemon_mode(void)
 {
     char body[4096], path[4096];
@@ -325,25 +446,7 @@ int main(void)
     }
     mq_close(b);
 
-    /* Supervision: 3 failures in 60 s pause the function. */
-    module("bad", "fail", "fail\n");
-    b = function_box("mq://local/bad/fail/0", NOLIMIT "try_limit=10\nbackoff=0\n");
-    call(b, "", NULL, NULL, 0);
-    t0 = now_s();
-    mq_dispatch(root, runtime, 1, 1);
-    ok(now_s() - t0 < 10 && count_in(root, "bad.fail.0", "new") == 1 &&
-       reply_body("mqmail", body, sizeof body, path, sizeof path) &&
-       strstr(body, "mq://local/bad/fail/0") != NULL &&
-       mq_header(path, "Type", v, sizeof v) == MQ_OK && strcmp(v, "mqmail.paused") == 0,
-       "supervision: 3 failures in 60 s pause the function, with a message to the mailbox mqmail");
-    {
-        char name[512];
-        ok(only_in(root, "bad.fail.0", "new", name, sizeof name) && strstr(name, ",T=3") != NULL,
-           "supervision: each failure counts a try");
-    }
-    mq_close(b);
-    snprintf(path, sizeof path, "%s/functions/bad/fail.wasm", root);
-    unlink(path);                       /* not a function for the next tests */
+    breaker_tests();
 
     ok(mq_dispatch(root, "/no/such/runtime", 1, 1) == MQ_ERR, "dispatch: a missing runtime is an error");
 

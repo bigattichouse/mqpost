@@ -170,6 +170,13 @@ ok $? "V-097 arity-by-name: exit code 3 for three arguments to notes.add.2"
     [ "$(code "$MQ" return "$ROOT/nobox/cur/x")" = 1 ] && [ ! -e "$ROOT/nobox" ]
 ok $? "command: finish and return on a wrong path exit 1 and make no mailbox"
 
+# V-127 resume, at the command
+mkdir -p "$ROOT/root/fn.f.0"
+echo "until=9999999999" > "$ROOT/root/fn.f.0/.breaker"
+[ "$(code "$MQ" resume mq://local/fn/f/0)" = 0 ] && [ ! -e "$ROOT/root/fn.f.0/.breaker" ] &&
+    [ "$(code "$MQ" resume mq://local/fn/f/0)" = 1 ]
+ok $? "V-127 resume: mqmail resume closes the breaker; exit 1 when it is not open"
+
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
 if command -v strace > /dev/null 2>&1; then
     echo synced > "$IN"

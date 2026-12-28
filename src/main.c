@@ -27,7 +27,7 @@ static int usage(void)
         "       mqmail finish PATH | return PATH\n"
         "       mqmail count BOX [--ephemeral]\n"
         "       mqmail show PATH | header PATH NAME | body PATH\n"
-        "       mqmail dispatch [-j N] [--once] [--runtime PATH]\n"
+        "       mqmail dispatch [-j N] [--once] [--runtime PATH] | resume ADDRESS\n"
         "       mqmail keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n");
     return 2;
 }
@@ -413,6 +413,17 @@ int main(int argc, char **argv)
         return cmd_send(argc, argv);
     if (strcmp(cmd, "dispatch") == 0)
         return cmd_dispatch(argc, argv);
+    if (strcmp(cmd, "resume") == 0) {
+        int rc;
+        if (argc != 1)
+            return usage();
+        rc = mq_resume(NULL, argv[0]);
+        if (rc == MQ_EMPTY) {
+            fprintf(stderr, "%s: %s: the breaker is not open\n", prog, argv[0]);
+            return 1;
+        }
+        return exit_code(rc, argv[0]);
+    }
     if (strcmp(cmd, "keygen") == 0 || strcmp(cmd, "pubkey") == 0 || strcmp(cmd, "sign") == 0)
         return cmd_keys(cmd, argc, argv);
     if (strcmp(cmd, "take") == 0 || strcmp(cmd, "count") == 0 ||

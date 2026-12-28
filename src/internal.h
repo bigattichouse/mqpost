@@ -85,5 +85,7 @@ void mq__id_name(const char *id, size_t len, char out[65]);
 int mq__durable_root(char *out, size_t outlen);  /* $MQMAIL_ROOT, else ~/.local/share/mqmail */
 long mq__time_limit(const mq_box *box);
 long mq__memory_limit(const mq_box *box);
+long mq__cooldown(const mq_box *box);
+int mq__order_skip(const mq_box *box);
 
 #endif

@@ -60,7 +60,19 @@ All important changes to mqmail are in this file. The format is
 - A test with crashes at random: 8 receivers and 2000 messages, and each
   message is in done one time.
 
+- Busy: the exit code 5 (MQ_EBUSY) for a refusal that can change later;
+  byte_limit and reserve in box.conf.
+- Keys: `Signature: ALG:KEYID:SIG`, keys as `ALG:BASE64[@YYYY-MM-DD]`, a
+  table of algorithms, a check of the signature again at a take, and the
+  date window. `mqmail clean` removes old replay records.
+- A backoff for each return, and order=strict or order=skip.
+- The breaker of a function, and `mqmail resume`. A systemd unit in doc/.
+
 ### Changed
+
+- V-089: the message limit gives the exit code 5, not 3.
+- A function is not paused until a restart: its breaker opens and
+  closes (REQ-124 to REQ-128).
 
 - REQ-023: a take gives a message in cur only after its lease ends, so
   that a second receiver does not take a message that a live receiver
