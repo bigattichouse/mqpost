@@ -9,6 +9,8 @@
 
 #include <stddef.h>
 
+#define MQMAIL_VERSION "0.1.0"
+
 enum {
     MQ_OK = 0,
     MQ_EMPTY = 1,        /* take: no message */
@@ -81,6 +83,11 @@ int mq_watch(mq_box *box, int timeout_ms);
 int mq_peek(mq_box *box, char *path, size_t pathlen);
 
 size_t mq_count(mq_box *box);                    /* new/ and cur/ */
+
+/* Call fn for each message in new/ and in cur/ (folder "new" or "cur"),
+ * oldest first in each folder, the order of a take. A non-zero return of
+ * fn stops the list. */
+int mq_list(mq_box *box, int (*fn)(void *ctx, const char *folder, const char *path), void *ctx);
 long mq_clean(mq_box *box, long older_than);     /* removes done/ files older than that (s) */
 
 /* Run the functions (spec/design.md, "Functions and the dispatcher"):

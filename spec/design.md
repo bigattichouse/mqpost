@@ -385,6 +385,8 @@ mqmail take BOX            prints the path of the claimed message (nothing: empt
 mqmail finish PATH | return PATH
 mqmail watch BOX [--timeout SECS]   waits for a message, prints its path in new/, exits
 mqmail count BOX | ls BOX | show PATH | header PATH NAME | body PATH
+                           ls: "FOLDER PATH" for new/ then cur/, oldest first
+mqmail --version
 mqmail dispatch [-j N] [--once] [--runtime PATH]   runs the functions
 mqmail keygen FILE | pubkey FILE | sign FILE < message
 mqmail clean BOX --older-than SECS   prints the number removed

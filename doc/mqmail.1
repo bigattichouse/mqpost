@@ -1,4 +1,4 @@
-.TH MQMAIL 1 2026-12-27 mqmail "User Commands"
+.TH MQMAIL 1 2026-12-28 "mqmail 0.1.0" "User Commands"
 .SH NAME
 mqmail \- mailboxes and message queues for functions
 .SH SYNOPSIS
@@ -35,6 +35,9 @@ mqmail \- mailboxes and message queues for functions
 .I PATH
 .br
 .B mqmail count
+.I BOX
+|
+.B ls
 .I BOX
 |
 .B clean
@@ -185,6 +188,19 @@ Print the number of messages in
 .I new
 and
 .IR cur .
+.TP
+.B ls
+Print each message of
+.I new
+and then of
+.I cur
+as
+.IR "FOLDER PATH" ,
+oldest first: the order of
+.BR take .
+.TP
+.B \-\-version
+Print the version.
 .TP
 .B clean
 Remove the files in

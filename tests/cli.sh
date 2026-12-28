@@ -197,6 +197,19 @@ IN=$ROOT/badenv
 ok $? "V-119 envelope-lengths: exit code 3 for a message length one byte more"
 IN=$ROOT/in
 
+# ls and --version
+"$MQ" count lsbox > /dev/null
+echo backoff=0 > "$ROOT/root/lsbox/box.conf"
+for b in one two three; do echo $b | "$MQ" send mq://local/lsbox > /dev/null; done
+m=$("$MQ" take lsbox)
+out=$("$MQ" ls lsbox)
+first=$(echo "$out" | sed -n 1p); last=$(echo "$out" | sed -n 3p)
+[ "$(echo "$out" | wc -l)" -eq 3 ] && case $first in "new "*) true;; *) false;; esac &&
+    [ "$("$MQ" body "${first#new }")" = two ] && [ "$last" = "cur $m" ]
+ok $? "command: ls lists new (oldest first) and then cur, as FOLDER PATH"
+[ "$("$MQ" --version)" = "mqmail 0.1.0" ]
+ok $? "command: --version"
+
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
 if command -v strace > /dev/null 2>&1; then
     echo synced > "$IN"

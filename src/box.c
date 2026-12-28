@@ -2081,3 +2081,58 @@ int mq__envelope_of(mq_box *box, const char *path, char **out, size_t *outlen)
     free(sig);
     return MQ_OK;
 }
+
+struct names_ctx {
+    char (*names)[MQ_NAME_MAX];
+    size_t n, cap;
+};
+
+static void names_fn(void *ctx, const char *name)
+{
+    struct names_ctx *c = ctx;
+
+    if (strlen(name) >= MQ_NAME_MAX)
+        return;
+    if (c->n == c->cap) {
+        size_t cap = c->cap ? c->cap * 2 : 64;
+        char (*nn)[MQ_NAME_MAX] = realloc(c->names, cap * sizeof *nn);
+        if (nn == NULL)
+            return;
+        c->names = nn;
+        c->cap = cap;
+    }
+    strcpy(c->names[c->n++], name);
+}
+
+static int cmp_name(const void *a, const void *b)
+{
+    return strcmp((const char *)a, (const char *)b);
+}
+
+int mq_list(mq_box *box, int (*fn)(void *ctx, const char *folder, const char *path), void *ctx)
+{
+    static const int folders[2] = { F_NEW, F_CUR };
+    static const char *const label[2] = { "new", "cur" };
+    int f;
+
+    for (f = 0; f < 2; f++) {
+        struct names_ctx c;
+        size_t i;
+        c.names = NULL;
+        c.n = c.cap = 0;
+        if (each_entry(box->fd[folders[f]], names_fn, &c) != MQ_OK)
+            return MQ_ERR;
+        qsort(c.names, c.n, sizeof *c.names, cmp_name);
+        for (i = 0; i < c.n; i++) {
+            char path[MQ_PATH_MAX + MQ_NAME_MAX + 8];
+            snprintf(path, sizeof path, "%s/%s/%s", box->path, label[f], c.names[i]);
+            if (fn(ctx, label[f], path) != 0) {
+                free(c.names);
+                return MQ_OK;
+            }
+        }
+        free(c.names);
+    }
+    return MQ_OK;
+}
+

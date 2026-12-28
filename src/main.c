@@ -25,7 +25,8 @@ static int usage(void)
         "       mqmail watch BOX [--timeout SECS] [--ephemeral]\n"
         "       mqmail clean BOX --older-than SECS [--ephemeral]\n"
         "       mqmail finish PATH | return PATH\n"
-        "       mqmail count BOX [--ephemeral]\n"
+        "       mqmail count BOX [--ephemeral] | ls BOX [--ephemeral]\n"
+        "       mqmail --version\n"
         "       mqmail show PATH | header PATH NAME | body PATH\n"
         "       mqmail dispatch [-j N] [--once] [--runtime PATH] | resume ADDRESS\n"
         "       mqmail keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n"
@@ -205,6 +206,13 @@ static int cmd_send(int argc, char **argv)
     return exit_code(rc, addr);
 }
 
+static int print_entry(void *ctx, const char *folder, const char *path)
+{
+    (void)ctx;
+    printf("%s %s\n", folder, path);
+    return 0;
+}
+
 static int box_cmd(const char *cmd, int argc, char **argv)
 {
     mq_box *box;
@@ -245,6 +253,8 @@ static int box_cmd(const char *cmd, int argc, char **argv)
         rc = mq_watch(box, secs < 0 ? -1 : (int)(secs * 1000));
         if (rc == MQ_OK && (rc = mq_peek(box, path, sizeof path)) == MQ_OK)
             printf("%s\n", path);
+    } else if (strcmp(cmd, "ls") == 0) {
+        rc = mq_list(box, print_entry, NULL);
     } else if (strcmp(cmd, "clean") == 0) {
         long n = mq_clean(box, secs);
         rc = n < 0 ? MQ_ERR : MQ_OK;
@@ -469,7 +479,11 @@ int main(int argc, char **argv)
     }
     if (strcmp(cmd, "keygen") == 0 || strcmp(cmd, "pubkey") == 0 || strcmp(cmd, "sign") == 0)
         return cmd_keys(cmd, argc, argv);
-    if (strcmp(cmd, "take") == 0 || strcmp(cmd, "count") == 0 ||
+    if (strcmp(cmd, "--version") == 0 || strcmp(cmd, "version") == 0) {
+        printf("mqmail %s\n", MQMAIL_VERSION);
+        return 0;
+    }
+    if (strcmp(cmd, "take") == 0 || strcmp(cmd, "count") == 0 || strcmp(cmd, "ls") == 0 ||
         strcmp(cmd, "watch") == 0 || strcmp(cmd, "clean") == 0)
         return box_cmd(cmd, argc, argv);
     if (strcmp(cmd, "finish") == 0 || strcmp(cmd, "return") == 0)

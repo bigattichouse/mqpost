@@ -6,8 +6,14 @@ All important changes to mqmail are in this file. The format is
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
+The first version: each requirement in spec/requirements.req has code
+and a test. See doc/plan.md for the next steps.
+
 ### Added
 
+- `mqmail ls` and mq_list; `mqmail --version` and MQMAIL_VERSION.
 - The specification: requirements, design, risks, and a draft C API.
 - REQ-095 and the lease: a message in cur belongs to its receiver until
   its lease ends. The default lease is 300 s.
