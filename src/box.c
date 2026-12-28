@@ -1,0 +1,1252 @@
+/* mqmail: the mailbox core (spec/design.md, "On disk").
+ *
+ * A mailbox is a directory with the folders tmp, new, cur, done, and dead.
+ * mq_open opens each folder one time, relative to the mailbox and with no
+ * link following (REQ-060, REQ-091); every later file operation is
+ * relative to those descriptors, so a folder that is swapped for a link
+ * after the open does not move a message out of the mailbox.
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include "internal.h"
+
+enum { F_TMP, F_NEW, F_CUR, F_DONE, F_DEAD, F_COUNT };
+static const char *const folder_name[F_COUNT] = { "tmp", "new", "cur", "done", "dead" };
+
+#define MQ_PATH_MAX 4096
+
+struct mq_box {
+    int dirfd;
+    int fd[F_COUNT];
+    char path[MQ_PATH_MAX];
+    char root[MQ_PATH_MAX];
+    char name[128];
+    int flags;
+    int arity;                /* -1: not the mailbox of a function */
+    int durable;
+    long size_limit;
+    long try_limit;
+    long lease;
+    long message_limit;
+    long max_age;
+    long time_limit;          /* for a function: seconds (REQ-053) */
+    long memory_limit;        /* for a function: bytes (REQ-093) */
+    char types[512];          /* box.conf types=: comma-separated, or empty */
+    long last_sec, last_usec; /* the newest name in new/ and cur/ at the open */
+};
+
+static int real_clock(struct timespec *ts)
+{
+    return clock_gettime(CLOCK_REALTIME, ts);
+}
+
+int (*mq__clock)(struct timespec *ts) = real_clock;
+
+/* For the names of this process (REQ-011, REQ-090). */
+static unsigned long proc_seq;
+static long proc_last_sec, proc_last_usec;
+
+static int is_entry(const char *name)
+{
+    return name[0] != '.';
+}
+
+/* Make each missing directory of path, with the mode 0700. */
+static int mkdir_p(const char *path)
+{
+    char buf[MQ_PATH_MAX];
+    size_t i, n = strlen(path);
+
+    if (n == 0 || n >= sizeof buf)
+        return -1;
+    memcpy(buf, path, n + 1);
+    for (i = 1; i <= n; i++) {
+        if (buf[i] == '/' || buf[i] == '\0') {
+            char c = buf[i];
+            buf[i] = '\0';
+            if (mkdir(buf, 0700) != 0 && errno != EEXIST)
+                return -1;
+            buf[i] = c;
+        }
+    }
+    return 0;
+}
+
+/* The root of the ephemeral mailboxes: $TMPDIR/mqmail-UID, made by this
+ * user with the mode 0700, and no link (REQ-003, REQ-092). */
+static int ephemeral_root(char *out, size_t outlen)
+{
+    const char *tmp = getenv("TMPDIR");
+    struct stat st;
+    int n;
+
+    if (tmp == NULL || tmp[0] == '\0')
+        tmp = "/tmp";
+    n = snprintf(out, outlen, "%s/mqmail-%ld", tmp, (long)geteuid());
+    if (n < 0 || (size_t)n >= outlen) {
+        errno = ENAMETOOLONG;
+        return MQ_ERR;
+    }
+    if (mkdir(out, 0700) != 0 && errno != EEXIST)
+        return MQ_ERR;
+    if (lstat(out, &st) != 0)
+        return MQ_ERR;
+    if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 07777) != 0700)
+        return MQ_EUNSAFE;
+    return MQ_OK;
+}
+
+int mq__durable_root(char *out, size_t outlen)
+{
+    const char *r = getenv("MQMAIL_ROOT");
+    int n;
+
+    if (r != NULL && r[0] != '\0') {
+        n = snprintf(out, outlen, "%s", r);
+    } else {
+        const char *home = getenv("HOME");
+        if (home == NULL || home[0] == '\0') {
+            errno = ENOENT;
+            return MQ_ERR;
+        }
+        n = snprintf(out, outlen, "%s/.local/share/mqmail", home);
+    }
+    if (n < 0 || (size_t)n >= outlen) {
+        errno = ENAMETOOLONG;
+        return MQ_ERR;
+    }
+    return mkdir_p(out) == 0 ? MQ_OK : MQ_ERR;
+}
+
+/* Open (and make, if missing) the directory name in dirfd: a directory of
+ * this user, not a link; a new one gets the mode 0700 exactly (REQ-002). */
+static int open_dir(int dirfd, const char *name, int *out)
+{
+    struct stat st;
+    int made, fd;
+
+    made = mkdirat(dirfd, name, 0700) == 0;
+    if (!made && errno != EEXIST)
+        return MQ_ERR;
+    if (fstatat(dirfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+        return MQ_ERR;
+    if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode))
+        return MQ_EUNSAFE;
+    fd = openat(dirfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (fd < 0)
+        return (errno == ELOOP || errno == ENOTDIR) ? MQ_EUNSAFE : MQ_ERR;
+    if (fstat(fd, &st) != 0) {
+        close(fd);
+        return MQ_ERR;
+    }
+    if (st.st_uid != geteuid()) {
+        close(fd);
+        return MQ_EUNSAFE;
+    }
+    if (made && fchmod(fd, 0700) != 0) {
+        close(fd);
+        return MQ_ERR;
+    }
+    *out = fd;
+    return MQ_OK;
+}
+
+static int parse_long(const char *s, long *out)
+{
+    long v = 0;
+
+    if (*s == '\0')
+        return -1;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9' || v > 100000000000L)
+            return -1;
+        v = v * 10 + (*s - '0');
+    }
+    *out = v;
+    return 0;
+}
+
+/* Read box.conf (spec/design.md, "box.conf"). A key that mqmail does not
+ * enforce yet (signatures=yes) makes the open fail, so that a mailbox is
+ * never less safe than its owner wrote. */
+static int read_conf(mq_box *b)
+{
+    char buf[4096];
+    size_t got = 0;
+    char *line, *next;
+    int fd;
+
+    fd = openat(b->dirfd, "box.conf", O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errno == ENOENT)
+            return MQ_OK;
+        return errno == ELOOP ? MQ_EUNSAFE : MQ_ERR;
+    }
+    while (got < sizeof buf - 1) {
+        ssize_t r = read(fd, buf + got, sizeof buf - 1 - got);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        got += (size_t)r;
+    }
+    close(fd);
+    buf[got] = '\0';
+
+    for (line = buf; line != NULL && *line; line = next) {
+        char *eq, *hash, *end;
+        long v;
+
+        next = strchr(line, '\n');
+        if (next != NULL)
+            *next++ = '\0';
+        if ((hash = strchr(line, '#')) != NULL)
+            *hash = '\0';
+        end = line + strlen(line);
+        while (end > line && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
+            *--end = '\0';
+        while (*line == ' ' || *line == '\t')
+            line++;
+        if (*line == '\0' || (eq = strchr(line, '=')) == NULL)
+            continue;
+        *eq = '\0';
+
+#define NUMBER(key, field) \
+        if (strcmp(line, key) == 0) { \
+            if (parse_long(eq + 1, &v) != 0) { errno = EINVAL; return MQ_ERR; } \
+            b->field = v; continue; }
+        NUMBER("size_limit", size_limit)
+        NUMBER("try_limit", try_limit)
+        NUMBER("lease", lease)
+        NUMBER("message_limit", message_limit)
+        NUMBER("max_age", max_age)
+        NUMBER("time_limit", time_limit)
+        NUMBER("memory_limit", memory_limit)
+#undef NUMBER
+        if (strcmp(line, "durable") == 0) {
+            b->durable = strcmp(eq + 1, "no") != 0;
+        } else if (strcmp(line, "signatures") == 0) {
+            if (strcmp(eq + 1, "no") != 0) {
+                errno = ENOTSUP;        /* REQ-061: not built yet */
+                return MQ_ERR;
+            }
+        } else if (strcmp(line, "types") == 0) {
+            if (strlen(eq + 1) >= sizeof b->types) {
+                errno = EINVAL;
+                return MQ_ERR;
+            }
+            strcpy(b->types, eq + 1);
+        }
+    }
+    return MQ_OK;
+}
+
+/* The time in a file name SECONDS.MICROS..., or -1. */
+static int name_time(const char *name, long *sec, long *usec)
+{
+    int i;
+
+    for (i = 0; i < 17; i++) {
+        if (i == 10 ? name[i] != '.' : (name[i] < '0' || name[i] > '9'))
+            return -1;
+    }
+    *sec = strtol(name, NULL, 10);
+    *usec = strtol(name + 11, NULL, 10);
+    return 0;
+}
+
+/* Call fn for each entry of a folder. */
+static int each_entry(int fd, void (*fn)(void *ctx, const char *name), void *ctx)
+{
+    DIR *d;
+    struct dirent *e;
+    int dfd = openat(fd, ".", O_RDONLY | O_DIRECTORY);
+
+    if (dfd < 0)
+        return MQ_ERR;
+    d = fdopendir(dfd);
+    if (d == NULL) {
+        close(dfd);
+        return MQ_ERR;
+    }
+    while ((e = readdir(d)) != NULL)
+        if (is_entry(e->d_name))
+            fn(ctx, e->d_name);
+    closedir(d);
+    return MQ_OK;
+}
+
+static void newest_fn(void *ctx, const char *name)
+{
+    mq_box *b = ctx;
+    long s, u;
+
+    if (name_time(name, &s, &u) == 0 &&
+        (s > b->last_sec || (s == b->last_sec && u > b->last_usec))) {
+        b->last_sec = s;
+        b->last_usec = u;
+    }
+}
+
+struct clean_ctx {
+    int fd;
+    time_t now;
+};
+
+static void clean_fn(void *ctx, const char *name)
+{
+    struct clean_ctx *c = ctx;
+    struct stat st;
+
+    if (fstatat(c->fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        !S_ISDIR(st.st_mode) && st.st_mtime + MQ_TMP_MAX_AGE < c->now)
+        unlinkat(c->fd, name, 0);
+}
+
+static void count_fn(void *ctx, const char *name)
+{
+    (void)name;
+    ++*(size_t *)ctx;
+}
+
+void mq_close(mq_box *box)
+{
+    int i;
+
+    if (box == NULL)
+        return;
+    for (i = 0; i < F_COUNT; i++)
+        if (box->fd[i] >= 0)
+            close(box->fd[i]);
+    if (box->dirfd >= 0)
+        close(box->dirfd);
+    free(box);
+}
+
+int mq_open(const char *root, const char *name, int flags, mq_box **out)
+{
+    char rootbuf[MQ_PATH_MAX];
+    struct clean_ctx cc;
+    struct timespec now;
+    mq_box *b;
+    int rootfd, made, rc, i, n;
+
+    *out = NULL;
+    if (name == NULL || !mq__valid_part(name, strlen(name), sizeof ((mq_address *)0)->mailbox))
+        return MQ_EREFUSED;
+    if (root == NULL) {
+        rc = (flags & MQ_EPHEMERAL) ? ephemeral_root(rootbuf, sizeof rootbuf)
+                                    : mq__durable_root(rootbuf, sizeof rootbuf);
+        if (rc != MQ_OK)
+            return rc;
+        root = rootbuf;
+    }
+
+    b = calloc(1, sizeof *b);
+    if (b == NULL)
+        return MQ_ERR;
+    b->dirfd = -1;
+    for (i = 0; i < F_COUNT; i++)
+        b->fd[i] = -1;
+    b->durable = !(flags & MQ_EPHEMERAL);
+    b->flags = flags;
+    b->arity = -1;
+    snprintf(b->root, sizeof b->root, "%s", root);
+    snprintf(b->name, sizeof b->name, "%s", name);
+    b->size_limit = 65536;
+    b->try_limit = 5;
+    b->lease = 300;
+    b->time_limit = 10;
+    b->memory_limit = 64L * 1024 * 1024;
+    n = snprintf(b->path, sizeof b->path, "%s/%s", root, name);
+    if (n < 0 || (size_t)n >= sizeof b->path) {
+        free(b);
+        errno = ENAMETOOLONG;
+        return MQ_ERR;
+    }
+
+    rootfd = open(root, O_RDONLY | O_DIRECTORY);
+    if (rootfd < 0) {
+        free(b);
+        return MQ_ERR;
+    }
+    made = mkdirat(rootfd, name, 0700) == 0;
+    rc = open_dir(rootfd, name, &b->dirfd);
+    close(rootfd);
+    if (rc != MQ_OK)
+        goto fail;
+    if (made && fchmod(b->dirfd, 0700) != 0) {
+        rc = MQ_ERR;
+        goto fail;
+    }
+    for (i = 0; i < F_COUNT; i++)
+        if ((rc = open_dir(b->dirfd, folder_name[i], &b->fd[i])) != MQ_OK)
+            goto fail;
+
+    /* The first create decides durable or ephemeral, and box.conf records it. */
+    if (made) {
+        int fd = openat(b->dirfd, "box.conf", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        if (fd >= 0) {
+            const char *line = b->durable ? "durable=yes\n" : "durable=no\n";
+            ssize_t w = write(fd, line, strlen(line));
+            close(fd);
+            if (w < 0) {
+                rc = MQ_ERR;
+                goto fail;
+            }
+        }
+    }
+    if ((rc = read_conf(b)) != MQ_OK)
+        goto fail;
+
+    /* REQ-081: a send that a crash stopped leaves a file in tmp. */
+    if (mq__clock(&now) != 0) {
+        rc = MQ_ERR;
+        goto fail;
+    }
+    cc.fd = b->fd[F_TMP];
+    cc.now = now.tv_sec;
+    each_entry(b->fd[F_TMP], clean_fn, &cc);
+
+    /* REQ-090: a new name is after the newest name in the mailbox. */
+    each_entry(b->fd[F_NEW], newest_fn, b);
+    each_entry(b->fd[F_CUR], newest_fn, b);
+
+    *out = b;
+    return MQ_OK;
+
+fail:
+    mq_close(b);
+    return rc;
+}
+
+/* An address of this machine: the host "local", "localhost", or the host
+ * name. Other machines need a courier (spec/design.md, "Between
+ * machines"), which is not built. */
+static int is_local(const char *host)
+{
+    char h[256];
+
+    if (strcmp(host, "local") == 0 || strcmp(host, "localhost") == 0)
+        return 1;
+    if (gethostname(h, sizeof h) != 0)
+        return 0;
+    h[sizeof h - 1] = '\0';
+    return strcmp(host, h) == 0;
+}
+
+int mq_open_address(const char *root, const char *uri, int flags, mq_box **out)
+{
+    mq_address a;
+    int rc;
+
+    *out = NULL;
+    if (mq_parse_address(uri, &a) != MQ_OK)
+        return MQ_EREFUSED;
+    if (!is_local(a.host)) {
+        errno = ENOTSUP;
+        return MQ_ERR;
+    }
+    if ((rc = mq_open(root, a.mailbox, flags, out)) != MQ_OK)
+        return rc;
+    (*out)->arity = a.arity;
+    return MQ_OK;
+}
+
+/* The number of arguments in a body: one per line (REQ-041). */
+static long count_args(const char *body, size_t len)
+{
+    long n = 0;
+    size_t i;
+
+    for (i = 0; i < len; i++)
+        if (body[i] == '\n')
+            n++;
+    if (len > 0 && body[len - 1] != '\n')
+        n++;
+    return n;
+}
+
+/* The next name: SECONDS.MICROS.SEQ.PID.HOST, after each name that this
+ * process made and after the newest name in the mailbox at the open. */
+static int next_name(mq_box *b, char *base, size_t len)
+{
+    static char host[64];
+    struct timespec ts;
+    long sec, usec;
+    int n;
+
+    if (host[0] == '\0') {
+        char h[256];
+        size_t i;
+        if (gethostname(h, sizeof h) != 0)
+            strcpy(h, "localhost");
+        h[sizeof h - 1] = '\0';
+        for (i = 0; h[i] != '\0' && i < sizeof host - 1; i++) {
+            char c = h[i];
+            host[i] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '-' || c == '_') ? c : '-';
+        }
+        if (i == 0)
+            host[i++] = 'x';
+        host[i] = '\0';
+    }
+
+    if (mq__clock(&ts) != 0)
+        return MQ_ERR;
+    sec = (long)ts.tv_sec;
+    usec = ts.tv_nsec / 1000;
+    if (sec < b->last_sec || (sec == b->last_sec && usec <= b->last_usec)) {
+        sec = b->last_sec;
+        usec = b->last_usec + 1;
+    }
+    if (sec < proc_last_sec || (sec == proc_last_sec && usec <= proc_last_usec)) {
+        sec = proc_last_sec;
+        usec = proc_last_usec + 1;
+    }
+    if (usec >= 1000000) {
+        sec++;
+        usec -= 1000000;
+    }
+    b->last_sec = proc_last_sec = sec;
+    b->last_usec = proc_last_usec = usec;
+    proc_seq = (proc_seq + 1) % 1000000;
+
+    n = snprintf(base, len, "%010ld.%06ld.%06lu.%ld.%s",
+                 sec, usec, proc_seq, (long)getpid(), host);
+    if (n < 0 || (size_t)n >= len) {
+        errno = ENAMETOOLONG;
+        return MQ_ERR;
+    }
+    return MQ_OK;
+}
+
+static int count_folder(int fd, size_t *n)
+{
+    *n = 0;
+    return each_entry(fd, count_fn, n);
+}
+
+/* Write the message into tmp/, fsync it, rename it into new/, and fsync
+ * new/ (REQ-004, REQ-010). On a failure, no part stays in tmp/ (REQ-088). */
+static int write_message(mq_box *b, const char *base, const char *buf, size_t len)
+{
+    char file[MQ_NAME_MAX];
+    size_t done = 0;
+    int fd, saved;
+
+    if ((long)len > b->size_limit)
+        return MQ_EREFUSED;
+    if (b->message_limit > 0) {
+        size_t n;
+        if (count_folder(b->fd[F_NEW], &n) != MQ_OK)
+            return MQ_ERR;
+        if ((long)n >= b->message_limit)
+            return MQ_EREFUSED;
+    }
+    if ((size_t)snprintf(file, sizeof file, "%s,T=0", base) >= sizeof file) {
+        errno = ENAMETOOLONG;
+        return MQ_ERR;
+    }
+
+    fd = openat(b->fd[F_TMP], file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return MQ_ERR;
+    if (fchmod(fd, 0600) != 0)
+        goto fail;
+    while (done < len) {
+        ssize_t w = write(fd, buf + done, len - done);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0) {
+            if (w == 0)
+                errno = EIO;
+            goto fail;
+        }
+        done += (size_t)w;
+    }
+    if (b->durable && fsync(fd) != 0)
+        goto fail;
+    if (close(fd) != 0) {
+        fd = -1;
+        goto fail;
+    }
+    fd = -1;
+    if (renameat(b->fd[F_TMP], file, b->fd[F_NEW], file) != 0)
+        goto fail;
+    if (b->durable && fsync(b->fd[F_NEW]) != 0)
+        return MQ_ERR;          /* the message is in new/; the sync failed */
+    return MQ_OK;
+
+fail:
+    saved = errno;
+    if (fd >= 0)
+        close(fd);
+    unlinkat(b->fd[F_TMP], file, 0);
+    errno = saved;
+    return MQ_ERR;
+}
+
+static int type_allowed(const mq_box *b, const char *type, size_t tlen)
+{
+    const char *p = b->types;
+
+    if (b->types[0] == '\0')
+        return 1;
+    while (*p) {
+        const char *c = strchr(p, ',');
+        size_t n = c ? (size_t)(c - p) : strlen(p);
+        if (type != NULL && n == tlen && strncmp(p, type, n) == 0)
+            return 1;
+        if (c == NULL)
+            break;
+        p = c + 1;
+    }
+    return 0;
+}
+
+static int copy_id(const char *base, char *id, size_t idlen)
+{
+    if (id != NULL && idlen > 0 &&
+        (size_t)snprintf(id, idlen, "<%s@mqmail>", base) >= idlen) {
+        errno = ERANGE;
+        return MQ_ERR;
+    }
+    return MQ_OK;
+}
+
+int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
+            char *id, size_t idlen)
+{
+    static const mq_headers none = { NULL, NULL, NULL, NULL, NULL, 0 };
+    struct { const char *name; const char *value; } hv[5];
+    char base[MQ_NAME_MAX], date[40], expires[40];
+    struct timespec ts;
+    char *buf;
+    size_t cap, off = 0;
+    int i, rc;
+
+    if (h == NULL)
+        h = &none;
+    hv[0].name = "From";        hv[0].value = h->from;
+    hv[1].name = "To";          hv[1].value = h->to;
+    hv[2].name = "In-Reply-To"; hv[2].value = h->in_reply_to;
+    hv[3].name = "Reply-To";    hv[3].value = h->reply_to;
+    hv[4].name = "Type";        hv[4].value = h->type;
+    for (i = 0; i < 5; i++)
+        if (hv[i].value != NULL && !mq__valid_value(hv[i].name, hv[i].value))
+            return MQ_EREFUSED;         /* REQ-087 */
+    if (h->expires_in < 0)
+        return MQ_EREFUSED;
+    if (!type_allowed(box, h->type, h->type ? strlen(h->type) : 0))
+        return MQ_EREFUSED;
+    if (len > (size_t)box->size_limit)
+        return MQ_EREFUSED;             /* REQ-013, before any work */
+    if (box->arity >= 0 && count_args(body, len) != box->arity)
+        return MQ_EREFUSED;             /* REQ-041 */
+
+    if ((rc = next_name(box, base, sizeof base)) != MQ_OK)
+        return rc;
+    if (mq__clock(&ts) != 0)
+        return MQ_ERR;
+    mq__date(ts.tv_sec, date, sizeof date);
+
+    cap = len + 80 + sizeof date + sizeof base;
+    for (i = 0; i < 5; i++)
+        if (hv[i].value != NULL)
+            cap += strlen(hv[i].name) + strlen(hv[i].value) + 3;
+    if (h->expires_in > 0) {
+        mq__date(ts.tv_sec + (time_t)h->expires_in, expires, sizeof expires);
+        cap += sizeof expires + 12;
+    }
+    buf = malloc(cap);
+    if (buf == NULL)
+        return MQ_ERR;
+
+#define ADD(name, value) \
+    off += (size_t)snprintf(buf + off, cap - off, "%s: %s\n", name, value)
+    if (h->from) ADD("From", h->from);
+    if (h->to) ADD("To", h->to);
+    ADD("Date", date);
+    off += (size_t)snprintf(buf + off, cap - off, "Message-ID: <%s@mqmail>\n", base);
+    if (h->in_reply_to) ADD("In-Reply-To", h->in_reply_to);
+    if (h->reply_to) ADD("Reply-To", h->reply_to);
+    if (h->expires_in > 0) ADD("Expires", expires);
+    if (h->type) ADD("Type", h->type);
+    if (box->arity >= 0)
+        off += (size_t)snprintf(buf + off, cap - off, "Args: %d\n", box->arity);
+#undef ADD
+    buf[off++] = '\n';
+    if (len > 0)
+        memcpy(buf + off, body, len);
+    off += len;
+
+    rc = write_message(box, base, buf, off);
+    free(buf);
+    if (rc != MQ_OK)
+        return rc;
+    return copy_id(base, id, idlen);
+}
+
+int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen)
+{
+    char base[MQ_NAME_MAX], head[256], date[40];
+    const mq_hdr *mid, *type;
+    struct timespec ts;
+    mq_msg m;
+    char *buf;
+    size_t hl = 0;
+    int rc;
+
+    if (len > (size_t)box->size_limit)
+        return MQ_EREFUSED;
+    if (mq__parse(msg, len, &m) != MQ_OK)
+        return MQ_EREFUSED;
+    type = mq__find(&m, "Type");
+    if (!type_allowed(box, type ? type->value : NULL, type ? type->value_len : 0))
+        return MQ_EREFUSED;
+    {
+        const mq_hdr *d = mq__find(&m, "Date"), *e = mq__find(&m, "Expires");
+        const mq_hdr *args = mq__find(&m, "Args");
+        time_t t;
+        if ((d && mq__parse_date(d->value, d->value_len, &t) != 0) ||
+            (e && mq__parse_date(e->value, e->value_len, &t) != 0))
+            return MQ_EREFUSED;
+        if (box->arity >= 0) {
+            /* REQ-041: Args, the arity, and the lines of the body agree. */
+            char want[8];
+            int n = snprintf(want, sizeof want, "%d", box->arity);
+            if (args == NULL || args->value_len != (size_t)n ||
+                memcmp(args->value, want, (size_t)n) != 0 ||
+                count_args((const char *)msg + m.body_off, len - m.body_off) != box->arity)
+                return MQ_EREFUSED;
+        }
+    }
+    if (m.count + 2 > MQ_MAX_HEADERS && (!mq__find(&m, "Date") || !mq__find(&m, "Message-ID")))
+        return MQ_EREFUSED;
+
+    if ((rc = next_name(box, base, sizeof base)) != MQ_OK)
+        return rc;
+    if (mq__clock(&ts) != 0)
+        return MQ_ERR;
+    /* A message keeps its own Date and Message-ID; mqmail adds them when
+     * they are missing (REQ-011). */
+    if (mq__find(&m, "Date") == NULL) {
+        mq__date(ts.tv_sec, date, sizeof date);
+        hl += (size_t)snprintf(head + hl, sizeof head - hl, "Date: %s\n", date);
+    }
+    mid = mq__find(&m, "Message-ID");
+    if (mid == NULL)
+        hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s@mqmail>\n", base);
+
+    buf = malloc(hl + len + 1);
+    if (buf == NULL)
+        return MQ_ERR;
+    memcpy(buf, head, hl);
+    memcpy(buf + hl, msg, len);
+    rc = write_message(box, base, buf, hl + len);
+    free(buf);
+    if (rc != MQ_OK)
+        return rc;
+    if (mid != NULL) {
+        if (id != NULL && idlen > 0) {
+            if (mid->value_len >= idlen) {
+                errno = ERANGE;
+                return MQ_ERR;
+            }
+            memcpy(id, mid->value, mid->value_len);
+            id[mid->value_len] = '\0';
+        }
+        return MQ_OK;
+    }
+    return copy_id(base, id, idlen);
+}
+
+/* The smallest name in a folder; with a lease, only the files whose lease
+ * has ended. */
+struct pick_ctx {
+    int fd;
+    time_t ended_before;      /* 0: any file */
+    char best[MQ_NAME_MAX];
+};
+
+static void pick_fn(void *ctx, const char *name)
+{
+    struct pick_ctx *p = ctx;
+    struct stat st;
+
+    if (strlen(name) >= sizeof p->best)
+        return;
+    if (p->best[0] != '\0' && strcmp(name, p->best) >= 0)
+        return;
+    if (fstatat(p->fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode))
+        return;
+    if (p->ended_before != 0 && st.st_mtime > p->ended_before)
+        return;
+    strcpy(p->best, name);
+}
+
+/* name without ",T=N", and with the try count n. */
+static int with_tries(const char *name, int n, char *out, size_t outlen)
+{
+    const char *t = strstr(name, ",T=");
+    size_t base = t ? (size_t)(t - name) : strlen(name);
+    int w = snprintf(out, outlen, "%.*s,T=%d", (int)base, name, n);
+
+    if (w < 0 || (size_t)w >= outlen) {
+        errno = ENAMETOOLONG;
+        return MQ_ERR;
+    }
+    return MQ_OK;
+}
+
+static int set_path(const mq_box *b, const char *name, char *path, size_t pathlen)
+{
+    int n = snprintf(path, pathlen, "%s/cur/%s", b->path, name);
+
+    if (n < 0 || (size_t)n >= pathlen) {
+        errno = ERANGE;
+        return MQ_ERR;
+    }
+    return MQ_OK;
+}
+
+/* Read a file of a folder, with no link following (REQ-091). */
+static int read_at(int fd, const char *name, char **out, size_t *len)
+{
+    struct stat st;
+    size_t got = 0;
+    char *b;
+    int f = openat(fd, name, O_RDONLY | O_NOFOLLOW);
+
+    if (f < 0)
+        return MQ_ERR;
+    if (fstat(f, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > 64L * 1024 * 1024) {
+        close(f);
+        errno = EINVAL;
+        return MQ_ERR;
+    }
+    b = malloc((size_t)st.st_size + 1);
+    if (b == NULL) {
+        close(f);
+        return MQ_ERR;
+    }
+    while (got < (size_t)st.st_size) {
+        ssize_t r = read(f, b + got, (size_t)st.st_size - got);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        got += (size_t)r;
+    }
+    close(f);
+    b[got] = '\0';
+    *out = b;
+    *len = got;
+    return MQ_OK;
+}
+
+/* The index of the Message-IDs in done/ (REQ-082): done/.id.HASH holds
+ * each Message-ID with that hash, one per line. The hash only finds the
+ * file; the full Message-ID decides. Dot names are not messages. */
+static void id_index_name(const char *id, size_t len, char *out, size_t outlen)
+{
+    unsigned long h1 = 2166136261UL, h2 = 5381UL;
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        h1 = ((h1 ^ (unsigned char)id[i]) * 16777619UL) & 0xffffffffUL;
+        h2 = ((h2 * 33) ^ (unsigned char)id[i]) & 0xffffffffUL;
+    }
+    snprintf(out, outlen, ".id.%08lx%08lx", h1, h2);
+}
+
+static int id_in_done(mq_box *box, const char *id, size_t len)
+{
+    char name[64], *buf, *line;
+    size_t n;
+    int found = 0;
+
+    id_index_name(id, len, name, sizeof name);
+    if (read_at(box->fd[F_DONE], name, &buf, &n) != MQ_OK)
+        return 0;
+    for (line = buf; line < buf + n; ) {
+        char *end = memchr(line, '\n', (size_t)(buf + n - line));
+        size_t l = end ? (size_t)(end - line) : (size_t)(buf + n - line);
+        if (l == len && memcmp(line, id, len) == 0) {
+            found = 1;
+            break;
+        }
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+    free(buf);
+    return found;
+}
+
+static void id_add_done(mq_box *box, const char *id, size_t len)
+{
+    char name[64];
+    int fd;
+
+    id_index_name(id, len, name, sizeof name);
+    fd = openat(box->fd[F_DONE], name, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return;
+    if (write(fd, id, len) == (ssize_t)len && write(fd, "\n", 1) == 1 && box->durable)
+        fsync(fd);
+    close(fd);
+}
+
+/* Send a bounce for the message dead/name to its Reply-To, else its From
+ * (REQ-026, REQ-083; spec/design.md, "Bounces"). A bounce never gets a
+ * bounce. A bounce that can not be sent is lost; the message stays in
+ * dead/, where a person can find it. */
+static void bounce(mq_box *box, const char *name, const char *reason)
+{
+    char *buf, to[1024], id[1024], from[200], body[1400];
+    const mq_hdr *h;
+    mq_headers bh;
+    mq_box *dst;
+    mq_msg m;
+    size_t len;
+
+    if (read_at(box->fd[F_DEAD], name, &buf, &len) != MQ_OK)
+        return;
+    if (mq__parse(buf, len, &m) != MQ_OK) {
+        free(buf);
+        return;
+    }
+    h = mq__find(&m, "Type");
+    if (h && h->value_len == 13 && memcmp(h->value, "mqmail.bounce", 13) == 0) {
+        free(buf);
+        return;
+    }
+    h = mq__find(&m, "Reply-To");
+    if (h == NULL)
+        h = mq__find(&m, "From");
+    if (h == NULL || h->value_len >= sizeof to) {
+        free(buf);
+        return;
+    }
+    memcpy(to, h->value, h->value_len);
+    to[h->value_len] = '\0';
+    h = mq__find(&m, "Message-ID");
+    id[0] = '\0';
+    if (h != NULL && h->value_len < sizeof id) {
+        memcpy(id, h->value, h->value_len);
+        id[h->value_len] = '\0';
+    }
+    free(buf);
+
+    if (mq_open_address(box->root, to, box->flags, &dst) != MQ_OK)
+        return;
+    snprintf(from, sizeof from, "mq://local/%s", box->name);
+    memset(&bh, 0, sizeof bh);
+    bh.from = from;
+    bh.to = to;
+    bh.type = "mqmail.bounce";
+    bh.in_reply_to = id[0] ? id : NULL;
+    snprintf(body, sizeof body, "reason: %s\nmessage: %s\nmailbox: %s\n", reason, id, box->name);
+    mq_send(dst, &bh, body, strlen(body), NULL, 0);
+    mq_close(dst);
+}
+
+/* Move a message from a folder into dead/ with a new name, and bounce it.
+ * MQ_OK, or MQ_ERR with ENOENT when another receiver moved it first. */
+static int dead_letter(mq_box *box, int from, const char *name, const char *dead_name,
+                       const char *reason)
+{
+    if (renameat(box->fd[from], name, box->fd[F_DEAD], dead_name) != 0)
+        return MQ_ERR;
+    if (box->durable)
+        fsync(box->fd[F_DEAD]);
+    bounce(box, dead_name, reason);
+    return MQ_OK;
+}
+
+/* Checks on a message that this receiver just claimed into cur/: a copy
+ * of a message in done/ (REQ-082), past its Expires (REQ-026), or older
+ * than the maximum age of the mailbox (REQ-083). 1: give it to the
+ * receiver; 0: it went to done/ or dead/. */
+static int give_claimed(mq_box *box, const char *name, time_t now)
+{
+    const mq_hdr *h;
+    char *buf;
+    size_t len;
+    mq_msg m;
+    time_t t;
+
+    if (read_at(box->fd[F_CUR], name, &buf, &len) != MQ_OK)
+        return 1;               /* the receiver sees the error itself */
+    if (mq__parse(buf, len, &m) != MQ_OK) {
+        free(buf);
+        dead_letter(box, F_CUR, name, name, "unreadable");
+        return 0;
+    }
+    h = mq__find(&m, "Message-ID");
+    if (h != NULL && id_in_done(box, h->value, h->value_len)) {
+        free(buf);
+        renameat(box->fd[F_CUR], name, box->fd[F_DONE], name);
+        return 0;
+    }
+    h = mq__find(&m, "Expires");
+    if (h != NULL && mq__parse_date(h->value, h->value_len, &t) == 0 && now > t) {
+        free(buf);
+        dead_letter(box, F_CUR, name, name, "expired");
+        return 0;
+    }
+    h = mq__find(&m, "Date");
+    if (box->max_age > 0 && h != NULL && mq__parse_date(h->value, h->value_len, &t) == 0 &&
+        now - t > box->max_age) {
+        free(buf);
+        dead_letter(box, F_CUR, name, name, "older than the maximum age");
+        return 0;
+    }
+    free(buf);
+    return 1;
+}
+
+int mq_take(mq_box *box, char *path, size_t pathlen)
+{
+    for (;;) {
+        struct timespec now;
+        struct pick_ctx p;
+        char next[MQ_NAME_MAX];
+        int tries;
+
+        if (mq__clock(&now) != 0)
+            return MQ_ERR;
+
+        /* A message in cur/ whose lease has ended: its receiver crashed
+         * (REQ-023). The take counts as a try (REQ-080). First set the
+         * mtime, so that no third receiver sees an ended lease; then the
+         * rename within cur/ decides the one receiver that gets it. */
+        p.fd = box->fd[F_CUR];
+        p.ended_before = now.tv_sec - box->lease;
+        if (p.ended_before <= 0)
+            p.ended_before = 1;
+        p.best[0] = '\0';
+        if (each_entry(box->fd[F_CUR], pick_fn, &p) != MQ_OK)
+            return MQ_ERR;
+        if (p.best[0] != '\0') {
+            tries = mq__tries(p.best) + 1;
+            if (with_tries(p.best, tries, next, sizeof next) != MQ_OK)
+                return MQ_ERR;
+            if (utimensat(box->fd[F_CUR], p.best, NULL, AT_SYMLINK_NOFOLLOW) != 0) {
+                if (errno == ENOENT)
+                    continue;
+                return MQ_ERR;
+            }
+            if (tries > box->try_limit) {
+                /* REQ-025: a poison pill goes to dead/. */
+                if (dead_letter(box, F_CUR, p.best, next, "too many tries") != MQ_OK &&
+                    errno != ENOENT)
+                    return MQ_ERR;
+                continue;
+            }
+            if (renameat(box->fd[F_CUR], p.best, box->fd[F_CUR], next) != 0) {
+                if (errno == ENOENT)
+                    continue;
+                return MQ_ERR;
+            }
+            if (!give_claimed(box, next, now.tv_sec))
+                continue;
+            return set_path(box, next, path, pathlen);
+        }
+
+        /* Else the oldest in new/ (REQ-020). The mtime starts the lease;
+         * it is set before the rename, so the file is never in cur/ with
+         * an old mtime. Two receivers: one rename succeeds (REQ-021). */
+        p.fd = box->fd[F_NEW];
+        p.ended_before = 0;
+        p.best[0] = '\0';
+        if (each_entry(box->fd[F_NEW], pick_fn, &p) != MQ_OK)
+            return MQ_ERR;
+        if (p.best[0] == '\0')
+            return MQ_EMPTY;
+        if (utimensat(box->fd[F_NEW], p.best, NULL, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno == ENOENT)
+                continue;
+            return MQ_ERR;
+        }
+        if (renameat(box->fd[F_NEW], p.best, box->fd[F_CUR], p.best) != 0) {
+            if (errno == ENOENT)
+                continue;
+            return MQ_ERR;
+        }
+        if (!give_claimed(box, p.best, now.tv_sec))
+            continue;
+        return set_path(box, p.best, path, pathlen);
+    }
+}
+
+/* The file name at the end of path: not empty, not a dot name. */
+static const char *file_name(const char *path)
+{
+    const char *s = strrchr(path, '/');
+
+    s = s ? s + 1 : path;
+    if (*s == '\0' || *s == '.' || strlen(s) >= MQ_NAME_MAX)
+        return NULL;
+    return s;
+}
+
+int mq_finish(mq_box *box, const char *path)
+{
+    const char *name = file_name(path);
+
+    if (name == NULL)
+        return MQ_EREFUSED;
+    if (renameat(box->fd[F_CUR], name, box->fd[F_DONE], name) != 0)
+        return MQ_ERR;
+    {
+        char *buf;
+        size_t len;
+        mq_msg m;
+        const mq_hdr *h;
+        if (read_at(box->fd[F_DONE], name, &buf, &len) == MQ_OK) {
+            if (mq__parse(buf, len, &m) == MQ_OK && (h = mq__find(&m, "Message-ID")) != NULL)
+                id_add_done(box, h->value, h->value_len);
+            free(buf);
+        }
+    }
+    if (box->durable && fsync(box->fd[F_DONE]) != 0)
+        return MQ_ERR;
+    return MQ_OK;
+}
+
+int mq_return(mq_box *box, const char *path)
+{
+    const char *name = file_name(path);
+    char next[MQ_NAME_MAX];
+    int tries, to;
+
+    if (name == NULL)
+        return MQ_EREFUSED;
+    tries = mq__tries(name) + 1;                    /* REQ-024 */
+    if (with_tries(name, tries, next, sizeof next) != MQ_OK)
+        return MQ_ERR;
+    to = tries > box->try_limit ? F_DEAD : F_NEW;   /* REQ-025 */
+    if (to == F_DEAD)
+        return dead_letter(box, F_CUR, name, next, "too many tries");
+    if (renameat(box->fd[F_CUR], name, box->fd[to], next) != 0)
+        return MQ_ERR;
+    if (box->durable && fsync(box->fd[to]) != 0)
+        return MQ_ERR;
+    return MQ_OK;
+}
+
+size_t mq_count(mq_box *box)
+{
+    size_t a = 0, c = 0;
+
+    count_folder(box->fd[F_NEW], &a);
+    count_folder(box->fd[F_CUR], &c);
+    return a + c;
+}
+
+/* For watch.c (internal.h), and mq_peek. */
+int mq__new_fd(const mq_box *box)
+{
+    return box->fd[F_NEW];
+}
+
+const char *mq__path(const mq_box *box)
+{
+    return box->path;
+}
+
+size_t mq__count_new(mq_box *box)
+{
+    size_t n = 0;
+
+    count_folder(box->fd[F_NEW], &n);
+    return n;
+}
+
+int mq_peek(mq_box *box, char *path, size_t pathlen)
+{
+    struct pick_ctx p;
+    int n;
+
+    p.fd = box->fd[F_NEW];
+    p.ended_before = 0;
+    p.best[0] = '\0';
+    if (each_entry(box->fd[F_NEW], pick_fn, &p) != MQ_OK)
+        return MQ_ERR;
+    if (p.best[0] == '\0')
+        return MQ_EMPTY;
+    n = snprintf(path, pathlen, "%s/new/%s", box->path, p.best);
+    if (n < 0 || (size_t)n >= pathlen) {
+        errno = ERANGE;
+        return MQ_ERR;
+    }
+    return MQ_OK;
+}
+
+struct old_ctx {
+    int fd;
+    time_t before;
+    long removed;
+};
+
+static void old_fn(void *ctx, const char *name)
+{
+    struct old_ctx *c = ctx;
+    struct stat st;
+
+    if (fstatat(c->fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+        st.st_mtime < c->before && unlinkat(c->fd, name, 0) == 0)
+        c->removed++;
+}
+
+long mq_clean(mq_box *box, long older_than)
+{
+    struct timespec now;
+    struct old_ctx c;
+    DIR *d;
+    struct dirent *e;
+    int dfd;
+
+    if (older_than < 0 || mq__clock(&now) != 0)
+        return -1;
+    c.fd = box->fd[F_DONE];
+    c.before = now.tv_sec - older_than;
+    c.removed = 0;
+    each_entry(box->fd[F_DONE], old_fn, &c);
+    /* The index files too, so the duplicate check forgets old IDs. */
+    dfd = openat(box->fd[F_DONE], ".", O_RDONLY | O_DIRECTORY);
+    if (dfd >= 0 && (d = fdopendir(dfd)) != NULL) {
+        while ((e = readdir(d)) != NULL) {
+            struct stat st;
+            if (strncmp(e->d_name, ".id.", 4) == 0 &&
+                fstatat(c.fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISREG(st.st_mode) && st.st_mtime < c.before)
+                unlinkat(c.fd, e->d_name, 0);
+        }
+        closedir(d);
+    } else if (dfd >= 0) {
+        close(dfd);
+    }
+    return c.removed;
+}
+
+/* For dispatch.c. */
+long mq__time_limit(const mq_box *box)
+{
+    return box->time_limit;
+}
+
+long mq__memory_limit(const mq_box *box)
+{
+    return box->memory_limit;
+}

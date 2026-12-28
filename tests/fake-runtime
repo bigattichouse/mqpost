@@ -1,0 +1,19 @@
+#!/bin/sh
+# A stand-in for a WASI runtime, for the tests of the dispatcher: it is
+# called as `RUNTIME --dir=DATA MODULE ARG...`, like iwasm. The "module" is
+# a text file with one word that says what to do. It uses only builtins:
+# the dispatcher gives it no environment, so no PATH.
+dir=
+case "$1" in --dir=*) dir=${1#--dir=}; shift;; esac
+module=$1
+shift
+read -r what < "$module"
+case $what in
+    add)  echo $(($1 + $2)) ;;
+    loop) while :; do :; done ;;
+    fail) exit 1 ;;
+    env)  export -p ;;
+    dir)  echo "$dir"; pwd ;;
+    args) for a in "$@"; do echo "[$a]"; done ;;
+    *)    exit 2 ;;
+esac

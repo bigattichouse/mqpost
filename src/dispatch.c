@@ -1,0 +1,526 @@
+/* mqmail: the dispatcher (spec/design.md, "Functions and the dispatcher").
+ *
+ * The mailbox ROOT/SERVICE.FUNCTION.ARITY belongs to the module
+ * ROOT/functions/SERVICE/FUNCTION.wasm. For each message, the dispatcher
+ * runs the module with an external WASI runtime, one process per message:
+ *
+ *   RUNTIME --dir=ROOT/data/SERVICE MODULE ARG...
+ *
+ * with no environment, stdin from /dev/null, and stdout as the result
+ * (REQ-050). Exit 0: the result goes to Reply-To (REQ-051) and the
+ * message is finished. Else, or past the time limit (REQ-053), the
+ * message returns (REQ-054). One worker process per function: one message
+ * at a time, in order; up to `jobs` functions at the same time.
+ *
+ * Supervision: a function that fails 3 times in 60 s is paused until the
+ * dispatcher restarts, and a message goes to the mailbox "mqmail".
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include "internal.h"
+
+#define MAX_FUNCTIONS   256
+#define MAX_RESULT      (1024L * 1024)
+#define FAIL_COUNT      3
+#define FAIL_WINDOW     60
+#define WORKER_IDLE_MS  2000
+#define EXIT_PAUSED     3
+
+static volatile sig_atomic_t stopping;
+
+static void on_stop(int sig)
+{
+    (void)sig;
+    stopping = 1;
+}
+
+static long now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void pause_ms(long ms)
+{
+    struct timespec ts;
+
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR && !stopping)
+        ;
+}
+
+typedef struct {
+    char service[64];
+    char function[64];
+    int arity;
+    char box[128];
+    pid_t worker;       /* 0: none */
+    int paused;
+} fn_entry;
+
+/* Find the runtime on the PATH once, so the child can run it with no
+ * environment. A name with a slash is used as it is. */
+static int find_runtime(const char *name, char *out, size_t outlen)
+{
+    const char *path = getenv("PATH"), *p;
+
+    if (strchr(name, '/') != NULL) {
+        snprintf(out, outlen, "%s", name);
+        return access(out, X_OK) == 0 ? 0 : -1;
+    }
+    if (path == NULL)
+        path = "/usr/bin:/bin";
+    for (p = path; *p; ) {
+        const char *c = strchr(p, ':');
+        size_t n = c ? (size_t)(c - p) : strlen(p);
+        if (n > 0 && (size_t)snprintf(out, outlen, "%.*s/%s", (int)n, p, name) < outlen &&
+            access(out, X_OK) == 0)
+            return 0;
+        if (c == NULL)
+            break;
+        p = c + 1;
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+/* A mailbox name SERVICE.FUNCTION.ARITY whose module exists. */
+static int function_of(const char *root, const char *name, fn_entry *f)
+{
+    const char *d1 = strchr(name, '.'), *d2, *a;
+    char module[4096];
+    struct stat st;
+    int arity = 0;
+
+    if (d1 == NULL || (d2 = strchr(d1 + 1, '.')) == NULL || strchr(d2 + 1, '.') != NULL)
+        return 0;
+    if (d1 - name >= (long)sizeof f->service || d2 - d1 - 1 >= (long)sizeof f->function ||
+        d1 == name || d2 == d1 + 1 || d2[1] == '\0' || strlen(d2 + 1) > 3)
+        return 0;
+    for (a = d2 + 1; *a; a++) {
+        if (*a < '0' || *a > '9')
+            return 0;
+        arity = arity * 10 + (*a - '0');
+    }
+    memset(f, 0, sizeof *f);
+    memcpy(f->service, name, (size_t)(d1 - name));
+    memcpy(f->function, d1 + 1, (size_t)(d2 - d1 - 1));
+    f->arity = arity;
+    snprintf(f->box, sizeof f->box, "%s", name);
+    if (!mq__valid_part(f->service, strlen(f->service), sizeof f->service) ||
+        !mq__valid_part(f->function, strlen(f->function), sizeof f->function))
+        return 0;
+    if ((size_t)snprintf(module, sizeof module, "%s/functions/%s/%s.wasm", root, f->service,
+                         f->function) >= sizeof module)
+        return 0;
+    return lstat(module, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* Add each function mailbox of the root that is not in the list yet. */
+static int scan(const char *root, fn_entry *fns, int n)
+{
+    DIR *d = opendir(root);
+    struct dirent *e;
+    fn_entry f;
+    int i;
+
+    if (d == NULL)
+        return n;
+    while ((e = readdir(d)) != NULL && n < MAX_FUNCTIONS) {
+        if (e->d_name[0] == '.' || !function_of(root, e->d_name, &f))
+            continue;
+        for (i = 0; i < n; i++)
+            if (strcmp(fns[i].box, f.box) == 0)
+                break;
+        if (i == n)
+            fns[n++] = f;
+    }
+    closedir(d);
+    return n;
+}
+
+/* The arguments of a message: the lines of its body (REQ-041). The
+ * strings point into *body_out. */
+static int message_args(const char *path, int arity, char ***argv_out, char **body_out)
+{
+    char *body, *p, *end, **args;
+    size_t len;
+    int n = 0;
+
+    if (mq_body(path, &body, &len) != MQ_OK)
+        return -1;
+    args = calloc((size_t)arity + 1, sizeof *args);
+    if (args == NULL || memchr(body, '\0', len) != NULL) {
+        free(args);
+        free(body);
+        return -1;
+    }
+    end = body + len;
+    for (p = body; p < end; n++) {
+        char *nl = memchr(p, '\n', (size_t)(end - p));
+        if (n == arity) {
+            n++;        /* one line too many */
+            break;
+        }
+        args[n] = p;
+        if (nl == NULL)
+            nl = end;   /* the last line has no LF; body[len] is NUL */
+        *nl = '\0';
+        p = nl + 1;
+    }
+    if (n != arity) {
+        free(args);
+        free(body);
+        return -1;
+    }
+    *argv_out = args;
+    *body_out = body;
+    return 0;
+}
+
+enum { RUN_OK, RUN_FAIL, RUN_TIMEOUT };
+
+/* Run the module of f with args; the result into *out. */
+static int run_module(const char *runtime, const char *root, const fn_entry *f,
+                      char **args, long time_limit, char **out, size_t *outlen)
+{
+    char module[4096], dir[4200], data[4096];
+    char *argv[260];
+    char *result;
+    size_t got = 0;
+    long deadline;
+    int pipefd[2], status, i, timed_out = 0;
+    pid_t pid;
+
+#define FIT(buf, ...) ((size_t)snprintf(buf, sizeof buf, __VA_ARGS__) < sizeof buf)
+    if (!FIT(module, "%s/functions/%s/%s.wasm", root, f->service, f->function) ||
+        !FIT(data, "%s/data", root))
+        return RUN_FAIL;
+    mkdir(data, 0700);
+    if (!FIT(data, "%s/data/%s", root, f->service))
+        return RUN_FAIL;
+    mkdir(data, 0700);
+    if (!FIT(dir, "--dir=%s", data))
+        return RUN_FAIL;
+#undef FIT
+
+    argv[0] = (char *)runtime;
+    argv[1] = dir;
+    argv[2] = module;
+    for (i = 0; i < f->arity && i < 255; i++)
+        argv[3 + i] = args[i];
+    argv[3 + i] = NULL;
+
+    result = malloc(MAX_RESULT + 1);
+    if (result == NULL || pipe(pipefd) != 0) {
+        free(result);
+        return RUN_FAIL;
+    }
+    pid = fork();
+    if (pid < 0) {
+        free(result);
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return RUN_FAIL;
+    }
+    if (pid == 0) {
+        static char *const empty_env[] = { NULL };
+        int devnull = open("/dev/null", O_RDWR);
+        long fd, maxfd = sysconf(_SC_OPEN_MAX);
+        setpgid(0, 0);
+        dup2(devnull, 0);
+        dup2(pipefd[1], 1);
+        dup2(devnull, 2);
+        for (fd = 3; fd < (maxfd > 0 && maxfd < 65536 ? maxfd : 1024); fd++)
+            close((int)fd);
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        if (chdir(data) != 0)
+            _exit(126);
+        execve(runtime, argv, empty_env);   /* no environment (REQ-052) */
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(pipefd[1]);
+
+    /* Read the result until EOF, the limit of the size, or the time limit. */
+    deadline = now_ms() + time_limit * 1000;
+    for (;;) {
+        struct pollfd p;
+        long wait = deadline - now_ms();
+        ssize_t r;
+        if (wait <= 0) {
+            timed_out = 1;
+            break;
+        }
+        p.fd = pipefd[0];
+        p.events = POLLIN;
+        if (poll(&p, 1, (int)wait) < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (!(p.revents & (POLLIN | POLLHUP)))
+            continue;
+        r = read(pipefd[0], result + got, (size_t)(MAX_RESULT - (long)got));
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        got += (size_t)r;
+        if ((long)got >= MAX_RESULT)
+            break;      /* too large: a failure, below */
+    }
+    close(pipefd[0]);
+
+    /* Wait for the exit, up to the deadline; then stop it (REQ-053). */
+    for (;;) {
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid)
+            break;
+        if (w < 0 && errno != EINTR) {
+            status = -1;
+            break;
+        }
+        if (timed_out || now_ms() >= deadline) {
+            timed_out = 1;
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+                ;
+            break;
+        }
+        pause_ms(5);
+    }
+    if (timed_out) {
+        free(result);
+        return RUN_TIMEOUT;
+    }
+    if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || (long)got >= MAX_RESULT) {
+        free(result);
+        return RUN_FAIL;
+    }
+    result[got] = '\0';
+    *out = result;
+    *outlen = got;
+    return RUN_OK;
+}
+
+/* The result of a call goes to Reply-To, with In-Reply-To (REQ-051).
+ * With no Reply-To, the call was a cast: there is no reply. */
+static void reply(const char *root, const fn_entry *f, const char *path,
+                  const char *result, size_t len)
+{
+    char to[1024], id[1024], from[300];
+    mq_headers h;
+    mq_box *dst;
+
+    if (mq_header(path, "Reply-To", to, sizeof to) != MQ_OK)
+        return;
+    if (mq_header(path, "Message-ID", id, sizeof id) != MQ_OK)
+        id[0] = '\0';
+    if (mq_open_address(root, to, 0, &dst) != MQ_OK) {
+        fprintf(stderr, "mqmail dispatch: %s: can not reply to %s\n", f->box, to);
+        return;
+    }
+    snprintf(from, sizeof from, "mq://local/%s/%s/%d", f->service, f->function, f->arity);
+    memset(&h, 0, sizeof h);
+    h.from = from;
+    h.to = to;
+    h.type = "mqmail.reply";
+    h.in_reply_to = id[0] ? id : NULL;
+    if (mq_send(dst, &h, result, len, NULL, 0) != MQ_OK)
+        fprintf(stderr, "mqmail dispatch: %s: the reply to %s failed\n", f->box, to);
+    mq_close(dst);
+}
+
+static void notify_paused(const char *root, const fn_entry *f)
+{
+    char body[512];
+    mq_headers h;
+    mq_box *b;
+
+    if (mq_open(root, "mqmail", 0, &b) != MQ_OK)
+        return;
+    memset(&h, 0, sizeof h);
+    h.from = "mq://local/mqmail";
+    h.type = "mqmail.paused";
+    snprintf(body, sizeof body,
+             "function: mq://local/%s/%s/%d\nreason: %d failures in %d s\n",
+             f->service, f->function, f->arity, FAIL_COUNT, FAIL_WINDOW);
+    mq_send(b, &h, body, strlen(body), NULL, 0);
+    mq_close(b);
+}
+
+static int dispatch_one(const char *runtime, const char *root, mq_box *box, const char *path,
+                     const char *boxname)
+{
+    fn_entry f;
+    char **args = NULL, *body = NULL, *result = NULL;
+    size_t len = 0;
+    int rc;
+
+    if (!function_of(root, boxname, &f))
+        return MQ_ERR;
+    if (message_args(path, f.arity, &args, &body) != 0) {
+        mq_return(box, path);
+        return RUN_FAIL;
+    }
+    rc = run_module(runtime, root, &f, args, mq__time_limit(box), &result, &len);
+    free(args);
+    free(body);
+    if (rc == RUN_OK) {
+        reply(root, &f, path, result, len);
+        free(result);
+        mq_finish(box, path);
+    } else {
+        mq_return(box, path);       /* REQ-054 */
+    }
+    return rc;
+}
+
+/* A worker: the messages of one function, one at a time, in order. */
+static int worker(const char *runtime, const char *root, const fn_entry *f, int once)
+{
+    long fails[FAIL_COUNT] = { 0 };
+    int nfail = 0;
+    mq_box *box;
+    long idle_since = now_ms();
+
+    if (mq_open(root, f->box, 0, &box) != MQ_OK)
+        return 1;
+    while (!stopping) {
+        char path[4096];
+        int rc = mq_take(box, path, sizeof path);
+        if (rc == MQ_EMPTY) {
+            if (once || now_ms() - idle_since >= WORKER_IDLE_MS)
+                break;
+            mq_watch(box, 500);
+            continue;
+        }
+        if (rc != MQ_OK) {
+            mq_close(box);
+            return 1;
+        }
+        idle_since = now_ms();
+        rc = dispatch_one(runtime, root, box, path, f->box);
+        if (rc != RUN_OK) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            fails[nfail % FAIL_COUNT] = (long)ts.tv_sec;
+            nfail++;
+            if (nfail >= FAIL_COUNT &&
+                (long)ts.tv_sec - fails[nfail % FAIL_COUNT] <= FAIL_WINDOW) {
+                notify_paused(root, f);
+                mq_close(box);
+                return EXIT_PAUSED;
+            }
+        }
+    }
+    mq_close(box);
+    return 0;
+}
+
+int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
+{
+    char rootbuf[4096], rt[4096];
+    fn_entry *fns;
+    struct sigaction sa;
+    int n = 0, i, running = 0;
+
+    if (root == NULL) {
+        if (mq__durable_root(rootbuf, sizeof rootbuf) != MQ_OK)
+            return MQ_ERR;
+        root = rootbuf;
+    }
+    if (runtime == NULL)
+        runtime = "iwasm";
+    if (find_runtime(runtime, rt, sizeof rt) != 0)
+        return MQ_ERR;
+    if (jobs < 1)
+        jobs = 1;
+    fns = calloc(MAX_FUNCTIONS, sizeof *fns);
+    if (fns == NULL)
+        return MQ_ERR;
+
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_stop;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    stopping = 0;
+
+    for (;;) {
+        int pending = 0, status;
+        pid_t w;
+
+        /* Collect the workers that ended. */
+        while ((w = waitpid(-1, &status, WNOHANG)) > 0) {
+            for (i = 0; i < n; i++)
+                if (fns[i].worker == w) {
+                    fns[i].worker = 0;
+                    running--;
+                    if (WIFEXITED(status) && WEXITSTATUS(status) == EXIT_PAUSED) {
+                        fns[i].paused = 1;
+                        fprintf(stderr, "mqmail dispatch: %s: paused\n", fns[i].box);
+                    }
+                }
+        }
+        if (stopping)
+            break;
+
+        /* Start a worker for each function with a message in new/. */
+        n = scan(root, fns, n);
+        for (i = 0; i < n; i++) {
+            mq_box *b;
+            size_t waiting;
+            pid_t pid;
+            if (fns[i].paused || fns[i].worker != 0)
+                continue;
+            if (mq_open(root, fns[i].box, 0, &b) != MQ_OK)
+                continue;
+            waiting = mq__count_new(b);
+            mq_close(b);
+            if (waiting == 0)
+                continue;
+            pending = 1;
+            if (running >= jobs)
+                continue;
+            pid = fork();
+            if (pid == 0)
+                _exit(worker(rt, root, &fns[i], once));
+            if (pid > 0) {
+                fns[i].worker = pid;
+                running++;
+            }
+        }
+        if (once && running == 0 && !pending)
+            break;
+        pause_ms(once ? 20 : 500);
+    }
+
+    /* Stop: the workers end after their message. */
+    for (i = 0; i < n; i++)
+        if (fns[i].worker != 0)
+            kill(fns[i].worker, SIGTERM);
+    for (i = 0; i < n; i++)
+        if (fns[i].worker != 0)
+            while (waitpid(fns[i].worker, NULL, 0) < 0 && errno == EINTR)
+                ;
+    free(fns);
+    return MQ_OK;
+}

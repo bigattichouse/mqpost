@@ -37,6 +37,9 @@ int mq_parse_address(const char *uri, mq_address *out);
 typedef struct mq_box mq_box;
 
 int mq_open(const char *root, const char *name, int flags, mq_box **out);
+/* Open the mailbox of an address of this machine. For a function, each
+ * send must have exactly ARITY arguments, one per line (REQ-041). */
+int mq_open_address(const char *root, const char *uri, int flags, mq_box **out);
 void mq_close(mq_box *box);
 
 /* Headers for a new message; NULL fields are left out. */
@@ -54,19 +57,39 @@ typedef struct {
 int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
             char *id, size_t idlen);
 
-/* Take: claims the oldest message (cur/ first). The path of the claimed
- * file goes into path. MQ_EMPTY when there is none. */
+/* Deliver a whole message (headers, an empty line, a body), as a courier
+ * or `mqmail send --raw` gives it. The parser checks it (REQ-014, REQ-084,
+ * REQ-085); mqmail adds Date and Message-ID when they are missing. The
+ * Message-ID of the message goes into id. */
+int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen);
+
+/* Take: claims the oldest message: first a message in cur/ whose lease has
+ * ended (REQ-023, REQ-095), else the oldest in new/. The path of the
+ * claimed file goes into path. MQ_EMPTY when there is none. */
 int mq_take(mq_box *box, char *path, size_t pathlen);
 int mq_finish(mq_box *box, const char *path);
 int mq_return(mq_box *box, const char *path);   /* try count + 1; dead/ over the limit */
 
 /* Wait until a message is in new/ (inotify, kqueue, or a 1 s poll), or
- * timeout_ms passes (-1: no limit). */
+ * timeout_ms passes (-1: no limit). MQ_OK, or MQ_EMPTY at the timeout. */
 int mq_watch(mq_box *box, int timeout_ms);
 
-size_t mq_count(mq_box *box);                    /* new/ and cur/ */
+/* The path of the oldest message in new/, without a claim (for `mqmail
+ * watch`). MQ_EMPTY when there is none. */
+int mq_peek(mq_box *box, char *path, size_t pathlen);
 
-/* Read a header (value into out) or the body of a message file. */
+size_t mq_count(mq_box *box);                    /* new/ and cur/ */
+long mq_clean(mq_box *box, long older_than);     /* removes done/ files older than that (s) */
+
+/* Run the functions (spec/design.md, "Functions and the dispatcher"):
+ * each message of ROOT/SERVICE.FUNCTION.ARITY runs ROOT/functions/
+ * SERVICE/FUNCTION.wasm with the WASI runtime (NULL: "iwasm"), up to
+ * jobs functions at the same time. once: stop when no message waits;
+ * else run until SIGTERM or SIGINT. root NULL: the durable root. */
+int mq_dispatch(const char *root, const char *runtime, int jobs, int once);
+
+/* Read a header (value into out; MQ_EMPTY: no such header) or the body of
+ * a message file. */
 int mq_header(const char *path, const char *name, char *out, size_t outlen);
 int mq_body(const char *path, char **body, size_t *len);   /* caller frees *body */
 

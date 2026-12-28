@@ -1,7 +1,8 @@
 # mqmail — build, test, and check the spec.
 CC      ?= cc
 CFLAGS  ?= -O2
-CFLAGS  += -std=c99 -pedantic -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -Iinclude
+# The required flags (REQ-071): apart from CFLAGS, so `make CFLAGS=...` keeps them.
+STD     := -std=c99 -pedantic -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L -Iinclude
 SRC     := $(wildcard src/*.c)
 LIBSRC  := $(filter-out src/main.c,$(SRC))
 LIBOBJ  := $(LIBSRC:src/%.c=build/%.o)
@@ -13,17 +14,43 @@ all: build/mqmail build/libmqmail.a
 
 build/%.o: src/%.c include/mqmail.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(STD) $(CFLAGS) -c $< -o $@
 
 build/libmqmail.a: $(LIBOBJ)
 	@mkdir -p build
 	ar rcs $@ $^
 
 build/mqmail: src/main.c build/libmqmail.a
-	$(CC) $(CFLAGS) -o $@ src/main.c build/libmqmail.a
+	$(CC) $(STD) $(CFLAGS) -o $@ src/main.c build/libmqmail.a
 
-test: all
-	@for t in tests/*.sh; do [ -f "$$t" ] && sh "$$t"; done; true
+TESTSRC := $(wildcard tests/test_*.c) tests/take_body.c
+TESTBIN := $(TESTSRC:tests/%.c=build/tests/%)
+SAN     := -fsanitize=address,undefined -fno-sanitize-recover=all -g
+
+build/tests/%: tests/%.c tests/tap.h src/internal.h build/libmqmail.a
+	@mkdir -p build/tests
+	$(CC) $(STD) $(CFLAGS) -Isrc -o $@ $< build/libmqmail.a
+
+# V-031: the watch test with the poll fallback only.
+build/tests/test_watch_poll: tests/test_watch.c tests/tap.h $(LIBSRC) src/internal.h include/mqmail.h
+	@mkdir -p build/tests
+	$(CC) $(STD) $(CFLAGS) -DMQ_POLL_ONLY -Isrc -o $@ tests/test_watch.c $(LIBSRC)
+
+# V-086: the parser with the sanitizers, in a build of its own.
+build/tests/fuzz_parse: tests/fuzz_parse.c src/message.c src/address.c src/internal.h
+	@mkdir -p build/tests
+	$(CC) $(STD) $(CFLAGS) $(SAN) -Isrc -o $@ tests/fuzz_parse.c src/message.c src/address.c
+
+# Each test program and script prints TAP; a failure fails the target.
+test: all $(TESTBIN) build/tests/test_watch_poll build/tests/fuzz_parse
+	@status=0; \
+	for t in build/tests/test_* build/tests/fuzz_parse; do \
+	    echo "# $$t"; $$t || status=1; \
+	done; \
+	for t in tests/*.sh; do \
+	    echo "# $$t"; sh $$t || status=1; \
+	done; \
+	exit $$status
 
 # The spec gate: the three linters must pass with no warnings.
 lint:

@@ -1,0 +1,69 @@
+/* mqmail: declarations shared by the files of the library, and the hooks
+ * that the tests use. Not part of the public API. */
+#ifndef MQMAIL_INTERNAL_H
+#define MQMAIL_INTERNAL_H
+
+#include <stddef.h>
+#include <time.h>
+#include "mqmail.h"
+
+#define MQ_MAX_LINE     998             /* RFC 5322 (REQ-084) */
+#define MQ_MAX_HEADERS  32              /* REQ-085 */
+#define MQ_TMP_MAX_AGE  (36L * 3600)    /* REQ-081 */
+#define MQ_NAME_MAX     200             /* a message file name */
+
+/* The clock: CLOCK_REALTIME. A test can set another (REQ-090). */
+extern int (*mq__clock)(struct timespec *ts);
+
+/* One part of an address or a mailbox name: letters, digits, '-', '_',
+ * '.'; not empty, not "." or "..", at most max-1 bytes (REQ-042). */
+int mq__valid_part(const char *s, size_t len, size_t max);
+
+/* A parsed message: the headers point into the buffer, which must stay. */
+typedef struct {
+    const char *name;
+    size_t name_len;
+    const char *value;
+    size_t value_len;
+} mq_hdr;
+
+typedef struct {
+    mq_hdr h[MQ_MAX_HEADERS];
+    int count;
+    size_t body_off;
+} mq_msg;
+
+/* Check a whole message: the closed header set (REQ-014), the line limit
+ * (REQ-084), the header limit (REQ-085), no CR or NUL in a header line,
+ * no repeated header, an empty line after the headers. MQ_OK or
+ * MQ_EREFUSED. It reads no byte outside buf[0..len) (REQ-086). */
+int mq__parse(const char *buf, size_t len, mq_msg *out);
+
+/* The header 'name' of a parsed message (case does not matter), or NULL. */
+const mq_hdr *mq__find(const mq_msg *m, const char *name);
+
+/* A header value from a sender: no CR, no LF (REQ-087), short enough to
+ * fit in one line with its name. */
+int mq__valid_value(const char *name, const char *value);
+
+/* RFC 5322 date of t, in UTC, with no locale: at least 32 bytes. */
+void mq__date(time_t t, char *out, size_t outlen);
+
+/* Parse an RFC 5322 date ("Sun, 27 Dec 2026 18:40:00 +0000"; the day
+ * name and the seconds are optional). 0, or -1 if it is not a date. */
+int mq__parse_date(const char *s, size_t len, time_t *out);
+
+/* The try count in a file name (",T=N"), or 0. */
+int mq__tries(const char *name);
+
+/* For watch.c: the folder new/ of a mailbox. */
+int mq__new_fd(const mq_box *box);
+const char *mq__path(const mq_box *box);
+size_t mq__count_new(mq_box *box);
+
+/* For dispatch.c. */
+int mq__durable_root(char *out, size_t outlen);  /* $MQMAIL_ROOT, else ~/.local/share/mqmail */
+long mq__time_limit(const mq_box *box);
+long mq__memory_limit(const mq_box *box);
+
+#endif

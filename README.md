@@ -23,7 +23,14 @@ m=$(mqmail take notes) && mqmail body "$m" && mqmail finish "$m"
 printf '2\n3\n' | mqmail send mq://local/math/add/2 --reply-to mq://local/me
 ```
 
-**Status:** the specification. Nothing is built yet: see `spec/`.
+**Status:** the mailbox core works: send, take, finish, return, leases,
+limits, watch, bounces, duplicates, the dispatcher, and the command. The
+dispatcher needs a WASI runtime (`iwasm`); the memory limit and
+signatures are next.
+
+Run `mqmail clean BOX --older-than 604800` from cron to keep `done/` small. `make test` runs the tests (TAP); see `spec/`.
+
+mqmail needs a local file system: `rename` on NFS is not atomic.
 
 - `spec/requirements.req` — requirements and tests (BluePrint format)
 - `spec/design.md` — the design and its decisions
