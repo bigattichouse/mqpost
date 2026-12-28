@@ -24,10 +24,22 @@ days. Only the newest version gets fixes.
   `restrict,command="mqmail receive --peer NAME" ssh-ed25519 AAAA...`
   With `restrict`, the key can not get a shell, forward ports, or use an
   agent.
-- **OpenSSH 9.0 or later** on both sides, for the hybrid post-quantum key
-  exchange. In `~/.ssh/config` of the courier user:
-  `KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com`
-  (the first needs OpenSSH 9.9).
+- **A hybrid post-quantum key exchange, with no classical fallback, at
+  both ends** (OpenSSH 9.0 or later; `mlkem768x25519-sha256` needs 9.9).
+  A link that can not agree on a hybrid must fail, not fall back:
+  - the courier (in the transport of `hosts.conf`, or in `~/.ssh/config`):
+    `-o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com`
+  - the receiver, in `sshd_config`, as a global line (the key exchange
+    comes before sshd knows the user, so `KexAlgorithms` can not go in a
+    `Match` block):
+    ```
+    KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com
+    ```
+    If other users of that sshd need classical clients, run a second sshd
+    for `mq` on its own port, with its own config (`sshd -f`), and put the
+    port in the transport (`-p PORT`).
+  Test it: `ssh -o KexAlgorithms=curve25519-sha256 mq@HOST` must fail with
+  "no matching key exchange method".
 - **Mailboxes from other hosts:** use `signatures=yes` with `key=` lines,
   a `quota=`, and a `message_limit=`. Put `key =` lines in `hosts.conf`
   for the keys that may sign messages that leave.

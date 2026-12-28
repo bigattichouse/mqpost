@@ -57,12 +57,17 @@ transport. On two machines, A ("laptop") and B ("far"):
 4. On A, in `ROOT/hosts.conf`:
    ```
    local = laptop
-   far = ssh -T -i ~/.ssh/mqmail -o BatchMode=yes mq@far.example mqmail receive
+   far = ssh -T -i ~/.ssh/mqmail -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example mqmail receive
    ```
    On B, in `ROOT/hosts.conf`: `local = far`.
 5. Check the key exchange: `ssh -v -i ~/.ssh/mqmail mq@far.example 2>&1 |
    grep 'kex: algorithm'`. Expect `mlkem768x25519-sha256` (OpenSSH 10) or
    `sntrup761x25519-sha512` (OpenSSH 9). With an older OpenSSH, update it.
+   Put the `KexAlgorithms` line of SECURITY.md in B's `sshd_config` (a
+   global line, or a second sshd for `mq`), and check that a classical key
+   exchange fails:
+   `ssh -o KexAlgorithms=curve25519-sha256 -i ~/.ssh/mqmail mq@far.example`
+   must stop with "no matching key exchange method".
 6. On A: `echo hi | mqmail send mq://far/notes --from mq://local/me`, then
    `mqmail courier --once`. On B: `mqmail take notes` gives the message.
 7. On B, try a shell with the key: `ssh -i ~/.ssh/mqmail mq@far.example

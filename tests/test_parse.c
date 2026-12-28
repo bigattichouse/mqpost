@@ -100,6 +100,21 @@ int main(void)
         ok(mq__envelope("Type: t\n\nb", 11, &mp, &ml, &sp, &sl) == 0, "envelope: a plain message is not an envelope");
     }
 
+    /* V-153 signature-size: 131072 bytes of signature, and one more. */
+    {
+        static char big[131200];
+        const char *mp, *sp;
+        size_t ml, sl, hl;
+        hl = (size_t)snprintf(big, sizeof big, "mqmail-envelope 1 3 131072\n\nb\n");
+        memset(big + hl, 'A', 131072);
+        ok(mq__envelope(big, hl + 131072, &mp, &ml, &sp, &sl) == 1 && sl == 131072,
+           "V-153 signature-size: a signature of 131072 bytes is accepted");
+        hl = (size_t)snprintf(big, sizeof big, "mqmail-envelope 1 3 131073\n\nb\n");
+        memset(big + hl, 'A', 131073);
+        ok(mq__envelope(big, hl + 131073, &mp, &ml, &sp, &sl) == MQ_EREFUSED,
+           "V-153 signature-size: a signature of 131073 bytes is refused");
+    }
+
     /* The parser on its edges. */
     ok(mq__parse("Type: t\n", 8, &m) == MQ_EREFUSED, "parser: no empty line is refused");
     ok(mq__parse("Type: t\r\n\nb", 11, &m) == MQ_EREFUSED, "parser: a CR in a header line is refused");

@@ -20,7 +20,7 @@ DESTDIR ?=
 .PHONY: all test lint clean wasm install uninstall check fuzz analyze
 all: build/mqmail build/libmqmail.a
 
-build/%.o: src/%.c include/mqmail.h
+build/%.o: src/%.c include/mqmail.h src/internal.h
 	@mkdir -p build
 	$(CC) $(STD) $(HARDEN) $(CFLAGS) -c $< -o $@
 

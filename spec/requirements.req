@@ -995,3 +995,14 @@ Requirement REQ-152 [ubiquitous]:
     Expect full RELRO in the command.
     Expect a position-independent executable.
 
+Requirement REQ-153 [ubiquitous]:
+  mqmail shall accept an envelope with a signature of up to 131072 bytes.
+  Because the largest post-quantum signature in base64, in a hybrid, is more than 64 KiB.
+  Level: system.
+
+  Verify V-153 signature-size:
+    Given an envelope with a signature of 131072 bytes (exact).
+    When the parser reads the envelope.
+    Expect no refusal.
+    Expect a refusal for a signature of 131073 bytes (exact).
+

@@ -246,7 +246,8 @@ keys listed in `box.conf` before it is in `new/`.
 - **The transport** (REQ-101): `ROOT/hosts.conf` has `HOST = COMMAND
   ARG...` lines. The courier runs the command with no shell (split at
   blanks) and the whole message on stdin, for example
-  `far = ssh -T -o BatchMode=yes mq@far.example mqmail receive`. A new
+  `far = ssh -T -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example
+  mqmail receive`. A new
   transport (TLS, NNCP, a USB stick) is a new command, not a change to
   mqmail. The `time_limit` of the outbox stops a transport that hangs.
 - **Signed messages that leave** (REQ-140 to REQ-142; decision
@@ -276,11 +277,14 @@ keys listed in `box.conf` before it is in `new/`.
   limits the SSH key of each peer in `authorized_keys`:
   `restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...`.
   The key can deliver and do nothing else.
-- **Post-quantum transport:** OpenSSH 9.0 and later use the hybrid key
-  exchange `sntrup761x25519-sha512` by default, and OpenSSH 10 uses
-  `mlkem768x25519-sha256`. The docs ask for OpenSSH 9.0 or later and give
-  the `KexAlgorithms` line. TLS 1.3 with X25519MLKEM768 can be a
-  transport later, with no change to mqmail.
+- **Post-quantum transport, no fallback** (blueprint-postquantum, rule
+  2): OpenSSH 9.0 and later have the hybrid key exchange
+  `sntrup761x25519-sha512`, and OpenSSH 9.9 and later
+  `mlkem768x25519-sha256`. The transport offers only those two
+  (`-o KexAlgorithms=`), and the `sshd_config` of the receiver accepts
+  only those two (SECURITY.md), so a link with a classical key exchange
+  fails. TLS 1.3 with X25519MLKEM768 can be a transport later, with no
+  change to mqmail. The crypto inventory is in spec/threat-model.md.
 
 **Keys as built (decisions 2026-12-28):**
 

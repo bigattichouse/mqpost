@@ -8,7 +8,8 @@
 #include "mqmail.h"
 
 #define MQ_MAX_LINE     998             /* RFC 5322 (REQ-084) */
-#define MQ_MAX_SIG       65536          /* a signature file (REQ-116) */
+#define MQ_MAX_SIG       131072         /* a signature file (REQ-116, REQ-153): SLH-DSA-256f
+                                          * is 49856 bytes, ~66.5 KB in base64 */
 #define MQ_MAX_HEADERS  32              /* REQ-085 */
 #define MQ_TMP_MAX_AGE  (36L * 3600)    /* REQ-081 */
 #define MQ_NAME_MAX     200             /* a message file name */

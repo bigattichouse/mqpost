@@ -357,7 +357,7 @@ For a function: the first cooldown of its breaker (default 10).
 .SH HOSTS.CONF
 .nf
 local = far far.example.com
-laptop = ssh \-T \-o BatchMode=yes mq@laptop.example mqmail receive
+laptop = ssh \-T \-o BatchMode=yes \-o KexAlgorithms=mlkem768x25519\-sha256,sntrup761x25519\-sha512@openssh.com mq@laptop.example mqmail receive
 key = ed25519:BASE64
 .fi
 Each
@@ -366,10 +366,14 @@ line is a key that may sign a message that leaves this machine: an
 outbox refuses a signed message that none of them signed (and, with no
 .B key =
 line, each signed message).
-Use OpenSSH 9.0 or later: its key exchange is post-quantum
-.RB ( sntrup761x25519 ;
-.B mlkem768x25519
-from OpenSSH 10).
+Use OpenSSH 9.0 or later, and offer only its hybrid post-quantum key
+exchanges
+.RB ( mlkem768x25519\-sha256 ,
+.BR sntrup761x25519\-sha512 ),
+here and in the
+.I sshd_config
+of the receiver, so that a link never falls back to a classical one
+(see SECURITY.md).
 .SH ENVIRONMENT
 .TP
 .B MQMAIL_ROOT

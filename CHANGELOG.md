@@ -17,11 +17,17 @@ All important changes to mqmail are in this file. The format is
   (`make analyze`); valgrind (`make valgrind`); a hardened default build
   (stack protector, FORTIFY_SOURCE, full RELRO, PIE). All are in
   `make check`.
-- spec/threat-model.md (STRIDE) and SECURITY.md (safe use, a stolen
-  key, the dependencies).
+- spec/threat-model.md (STRIDE, and a crypto inventory) and SECURITY.md
+  (safe use, a stolen key, the dependencies).
+- A signature file can be 131072 bytes (REQ-153), so the largest
+  post-quantum signature in base64 fits.
+- The docs give only hybrid post-quantum key exchanges for SSH, at both
+  ends, so a link never falls back to a classical one.
 
 ### Fixed
 
+- The objects of the build did not depend on src/internal.h, so a change
+  there did not build them again.
 - Static analysis: a qsort of a NULL array for an empty folder; a static
   header struct that kept pointers to the stack of a caller; a dup2 of
   -1 when /dev/null does not open; errno read after a call that does not

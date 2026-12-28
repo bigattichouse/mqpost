@@ -89,6 +89,29 @@ to a boundary.
 | A memory error turned into code execution | all | Bounds everywhere; hardening of the build | REQ-086, REQ-152 |
 | A mailbox in `data/` or `functions/` | B1 | The two names are refused | REQ-096 |
 
+## Crypto inventory
+
+(blueprint-postquantum, rule 9; review with each change.)
+
+```blueprint
+Crypto Mqmail {
+  links: [
+    { peer: "other hosts (the courier)", transport: "SSH (OpenSSH 9.0+)",
+      key_exchange: "mlkem768x25519-sha256 or sntrup761x25519-sha512 only, at both ends (no fallback)",
+      authentication: "Ed25519 SSH keys; each peer a forced command (restrict)" }
+  ],
+  signatures: { objects: "messages", algorithm: "ed25519 (Monocypher, RFC 8032)",
+                agility: "ALG:KEYID:SIG in sig/HASH; a table of algorithms; unknown names refused",
+                size: "a signature file of up to 131072 bytes (REQ-153): each planned PQ signature fits",
+                plan: "ed25519+mldsa65 (mldsa-native), both must be good; sooner if mqmail signs long-lived objects" },
+  hashes: { use: "names of signature files and replay records; key ids", algorithm: "BLAKE2b-256",
+            note: "names only: a signature is checked over the message bytes" },
+  at_rest: { data: "queued messages", encryption: "none (file modes 0700/0600); accepted",
+             plan: "Encryption: header kept; X25519 + XChaCha20-Poly1305 (256-bit keys), then a hybrid with ML-KEM" },
+  secret_for: "the life of a message (days); a signed message is good for one date window (1 day)"
+}
+```
+
 ## Out of scope
 
 - An attacker with the user's account: that user owns the mailboxes.
