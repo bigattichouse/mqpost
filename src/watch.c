@@ -1,4 +1,4 @@
-/* mqmail: watch a mailbox (REQ-030, REQ-031; spec/design.md, "Watching").
+/* mqpost: watch a mailbox (REQ-030, REQ-031; spec/design.md, "Watching").
  *
  * The one place for the file change notices of the system: inotify on
  * Linux, kqueue on the BSDs and macOS. With neither, or with

@@ -1,27 +1,27 @@
 # Security
 
-mqmail moves messages between programs and between machines, and runs
+mqpost moves messages between programs and between machines, and runs
 WebAssembly functions on them. Read `spec/threat-model.md` for what it
 protects and from whom.
 
 ## Report a problem
 
 Send a report to the owner of this repository privately (not as a public
-issue), with the version (`mqmail --version`), the steps, and what you
+issue), with the version (`mqpost --version`), the steps, and what you
 expected. The owner answers in 7 days and gives a fix, or a reason, in 30
 days. Only the newest version gets fixes.
 
 ## Run it safely
 
-- **One user owns the mailboxes.** Do not run mqmail as root. The root
-  (`$MQMAIL_ROOT` or `~/.local/share/mqmail`) must not be in a folder that
+- **One user owns the mailboxes.** Do not run mqpost as root. The root
+  (`$MQPOST_ROOT` or `~/.local/share/mqpost`) must not be in a folder that
   other users can write.
-- **Secret keys:** `mqmail keygen` makes the file with the mode 0600, and
-  `mqmail sign` refuses a key file that others can read. Keep a secret key
+- **Secret keys:** `mqpost keygen` makes the file with the mode 0600, and
+  `mqpost sign` refuses a key file that others can read. Keep a secret key
   on the machine that signs, and nowhere else.
 - **Peers:** on the receiving host, give each peer its own SSH key, and
   limit it in `authorized_keys`:
-  `restrict,command="mqmail receive --peer NAME" ssh-ed25519 AAAA...`
+  `restrict,command="mqpost receive --peer NAME" ssh-ed25519 AAAA...`
   With `restrict`, the key can not get a shell, forward ports, or use an
   agent.
 - **A hybrid post-quantum key exchange, with no classical fallback, at
@@ -52,7 +52,7 @@ days. Only the newest version gets fixes.
    each box.conf (and the `key =` line from `hosts.conf` of the senders).
    The next take of each queued message signed by it moves the message
    into `dead/` (REQ-113, REQ-142). No restart is needed.
-2. **Rotate:** `mqmail keygen` a new key on the signing host; add its
+2. **Rotate:** `mqpost keygen` a new key on the signing host; add its
    `key=` line on each receiver (with an end date, `@YYYY-MM-DD`); switch
    the sender to it.
 3. **Investigate:** look in `done/` and `dead/` of each mailbox for the

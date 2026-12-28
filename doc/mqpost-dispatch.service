@@ -2,14 +2,14 @@
 # All state is on disk, so a restart is safe; the breaker of each
 # function stays in its mailbox (.breaker).
 #
-#   cp doc/mqmail-dispatch.service ~/.config/systemd/user/
-#   systemctl --user enable --now mqmail-dispatch
+#   cp doc/mqpost-dispatch.service ~/.config/systemd/user/
+#   systemctl --user enable --now mqpost-dispatch
 [Unit]
-Description=mqmail dispatcher: runs the WebAssembly functions of the mailboxes
+Description=mqpost dispatcher: runs the WebAssembly functions of the mailboxes
 After=default.target
 
 [Service]
-ExecStart=/usr/local/bin/mqmail dispatch -j 4
+ExecStart=/usr/local/bin/mqpost dispatch -j 4
 Restart=on-failure
 RestartSec=5
 # SIGTERM: each worker ends after its message (at most its time limit).

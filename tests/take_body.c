@@ -1,7 +1,7 @@
 /* For V-070: take one message with the library and print its body. */
 #include <stdio.h>
 #include <stdlib.h>
-#include "mqmail.h"
+#include "mqpost.h"
 
 int main(int argc, char **argv)
 {

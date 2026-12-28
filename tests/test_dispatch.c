@@ -1,6 +1,6 @@
 /* The dispatcher, with a stand-in runtime (tests/fake-runtime):
  * V-050 V-051 V-053 V-054, supervision, and no environment. Then with
- * the real runtime and modules (MQMAIL_TEST_IWASM, MQMAIL_TEST_WASM, set
+ * the real runtime and modules (MQPOST_TEST_IWASM, MQPOST_TEST_WASM, set
  * by `make test WASI_SDK=...`): V-050, V-052, V-053, V-054, V-093. The
  * stand-in modules are text, so their mailboxes have memory_limit=0. */
 #include <errno.h>
@@ -10,7 +10,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include "tap.h"
-#include "mqmail.h"
+#include "mqpost.h"
 
 #define NOLIMIT "memory_limit=0\n"
 
@@ -135,7 +135,7 @@ static void breaker_set(const char *box, long until_from_now, long cooldown)
     write_text(p, text);
 }
 
-/* The number of notices in the mailbox mqmail whose body has want. */
+/* The number of notices in the mailbox mqpost whose body has want. */
 static int notices(const char *want)
 {
     char p[4096], f[4400], *body;
@@ -144,7 +144,7 @@ static int notices(const char *want)
     struct dirent *e;
     int count = 0;
 
-    snprintf(p, sizeof p, "%s/mqmail/new", root);
+    snprintf(p, sizeof p, "%s/mqpost/new", root);
     if ((d = opendir(p)) == NULL)
         return 0;
     while ((e = readdir(d)) != NULL) {
@@ -176,7 +176,7 @@ static void breaker_tests(void)
     mq_dispatch(root, runtime, 1, 1);
     ok(breaker_text("bad.fail.0", text, sizeof text) && strstr(text, "cooldown=10") != NULL,
        "V-124 breaker-open: an open breaker after 3 failures in a row");
-    ok(notices("mq://local/bad/fail/0\nbreaker: open") == 1, "V-124 breaker-open: a message in the mailbox mqmail");
+    ok(notices("mq://local/bad/fail/0\nbreaker: open") == 1, "V-124 breaker-open: a message in the mailbox mqpost");
     ok(count_in(root, "bad.fail.0", "dead") == 0 && count_in(root, "bad.fail.0", "new") == 3,
        "V-124 breaker-open: no message in dead; the messages wait while it is open");
     mq_close(b);
@@ -199,7 +199,7 @@ static void breaker_tests(void)
     breaker_set("bad.fail.0", -1, 1);
     mq_dispatch(root, runtime, 1, 1);
     ok(!breaker_text("bad.fail.0", text, sizeof text), "V-125 breaker-half-open: a closed breaker after a good try");
-    ok(notices("mq://local/bad/fail/0\nbreaker: closed") == 1, "V-125 breaker-half-open: a message in the mailbox mqmail");
+    ok(notices("mq://local/bad/fail/0\nbreaker: closed") == 1, "V-125 breaker-half-open: a message in the mailbox mqpost");
     ok(count_in(root, "bad.fail.0", "new") == 0 && count_in(root, "bad.fail.0", "done") == 3,
        "V-125 breaker-half-open: the waiting messages run after the breaker closes");
 
@@ -286,7 +286,7 @@ static void daemon_mode(void)
 
 static void real_runtime(void)
 {
-    const char *wasm = getenv("MQMAIL_TEST_WASM"), *iwasm = getenv("MQMAIL_TEST_IWASM");
+    const char *wasm = getenv("MQPOST_TEST_WASM"), *iwasm = getenv("MQPOST_TEST_IWASM");
     char rt[4096], body[9000], path[4096], p[4096], own[4096], other[4096], want[9000], name[512];
     mq_box *b;
     double t0, took;
@@ -365,7 +365,7 @@ static void real_runtime(void)
         char v[64];
         /* No reply: only the bounce of the dead letter. */
         ok(reply_body("hogout", body, sizeof body, path, sizeof path) &&
-           mq_header(path, "Type", v, sizeof v) == MQ_OK && strcmp(v, "mqmail.bounce") == 0,
+           mq_header(path, "Type", v, sizeof v) == MQ_OK && strcmp(v, "mqpost.bounce") == 0,
            "V-093 memory-limit: a failure of the function (a bounce, no reply)");
     }
     ok(only_in(root, "mem.hog.0", "dead", name, sizeof name) && strstr(name, ",T=1") != NULL,
@@ -420,10 +420,10 @@ int main(void)
      * the data folder of the service as the one directory. */
     module("sys", "env", "env\n");
     b = function_box("mq://local/sys/env/0", NOLIMIT);
-    setenv("MQMAIL_SECRET", "x", 1);
+    setenv("MQPOST_SECRET", "x", 1);
     call(b, "", "mq://local/envout", NULL, 0);
     mq_dispatch(root, runtime, 1, 1);
-    ok(reply_body("envout", body, sizeof body, path, sizeof path) && strstr(body, "MQMAIL_SECRET") == NULL &&
+    ok(reply_body("envout", body, sizeof body, path, sizeof path) && strstr(body, "MQPOST_SECRET") == NULL &&
        strstr(body, "PATH") == NULL && strstr(body, "HOME") == NULL,
        "V-052 function-sandbox: the function gets no environment");
     mq_close(b);

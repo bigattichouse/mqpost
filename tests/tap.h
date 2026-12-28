@@ -1,7 +1,7 @@
-/* mqmail tests: a small TAP producer and helpers. Each test name starts
+/* mqpost tests: a small TAP producer and helpers. Each test name starts
  * with the V- id of its Verify block (spec/requirements.req). */
-#ifndef MQMAIL_TAP_H
-#define MQMAIL_TAP_H
+#ifndef MQPOST_TAP_H
+#define MQPOST_TAP_H
 
 #include <dirent.h>
 #include <stdarg.h>
@@ -54,7 +54,7 @@ static inline char *new_root(void)
     char tmpl[4096];
     char *r;
 
-    snprintf(tmpl, sizeof tmpl, "%s/mqmail-test-XXXXXX", t && *t ? t : "/tmp");
+    snprintf(tmpl, sizeof tmpl, "%s/mqpost-test-XXXXXX", t && *t ? t : "/tmp");
     r = mkdtemp(tmpl);
     if (r == NULL) {
         perror("mkdtemp");

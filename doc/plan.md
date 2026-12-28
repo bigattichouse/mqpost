@@ -1,4 +1,4 @@
-# mqmail — plan
+# mqpost — plan
 
 Version 0.1.0 (2026-12-28) has code and a test for each requirement in
 `spec/requirements.req`. This file lists the work that is next, in order.
@@ -46,38 +46,38 @@ change the test, not the code.
 
 ### 1b. The courier between two real machines (REQ-100 to REQ-107, REQ-118)
 
-The tests use two roots on one machine and `mqmail receive` as the
+The tests use two roots on one machine and `mqpost receive` as the
 transport. On two machines, A ("laptop") and B ("far"):
 
 1. On both: `make install`. Make a user `mq` on B.
-2. On A: `ssh-keygen -t ed25519 -f ~/.ssh/mqmail` (no passphrase, or an
+2. On A: `ssh-keygen -t ed25519 -f ~/.ssh/mqpost` (no passphrase, or an
    agent).
 3. On B, in `~mq/.ssh/authorized_keys`, one line:
-   `restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...`
+   `restrict,command="mqpost receive --peer laptop" ssh-ed25519 AAAA...`
 4. On A, in `ROOT/hosts.conf`:
    ```
    local = laptop
-   far = ssh -T -i ~/.ssh/mqmail -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example mqmail receive
+   far = ssh -T -i ~/.ssh/mqpost -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example mqpost receive
    ```
    On B, in `ROOT/hosts.conf`: `local = far`.
-5. Check the key exchange: `ssh -v -i ~/.ssh/mqmail mq@far.example 2>&1 |
+5. Check the key exchange: `ssh -v -i ~/.ssh/mqpost mq@far.example 2>&1 |
    grep 'kex: algorithm'`. Expect `mlkem768x25519-sha256` (OpenSSH 10) or
    `sntrup761x25519-sha512` (OpenSSH 9). With an older OpenSSH, update it.
    Put the `KexAlgorithms` line of SECURITY.md in B's `sshd_config` (a
    global line, or a second sshd for `mq`), and check that a classical key
    exchange fails:
-   `ssh -o KexAlgorithms=curve25519-sha256 -i ~/.ssh/mqmail mq@far.example`
+   `ssh -o KexAlgorithms=curve25519-sha256 -i ~/.ssh/mqpost mq@far.example`
    must stop with "no matching key exchange method".
-6. On A: `echo hi | mqmail send mq://far/notes --from mq://local/me`, then
-   `mqmail courier --once`. On B: `mqmail take notes` gives the message.
-7. On B, try a shell with the key: `ssh -i ~/.ssh/mqmail mq@far.example
+6. On A: `echo hi | mqpost send mq://far/notes --from mq://local/me`, then
+   `mqpost courier --once`. On B: `mqpost take notes` gives the message.
+7. On B, try a shell with the key: `ssh -i ~/.ssh/mqpost mq@far.example
    sh`. Expect no shell: the forced command runs and reads stdin.
 8. Stop B's network, send from A, run the courier: the message stays in
    `out.far/new` with a try count of 1. Start the network, run the
    courier again: the message arrives.
-9. With signatures: `mqmail keygen` on A; put `key=` of its public key in
+9. With signatures: `mqpost keygen` on A; put `key=` of its public key in
    the box.conf of `notes` on B with `signatures=yes`; send with
-   `mqmail sign KEY < msg | mqmail send --raw mq://far/notes`. Expect the
+   `mqpost sign KEY < msg | mqpost send --raw mq://far/notes`. Expect the
    message and its file in `sig/` on B.
 
 ### 1c. The two tests that need root
@@ -87,7 +87,7 @@ transport. On two machines, A ("laptop") and B ("far"):
   4 KiB free, and send 64 KiB: expect the exit code 1, and no file in
   `tmp/` or `new/`.
 - V-092 ephemeral-owner tests the mode only. With root, make
-  `/tmp/mqmail-UID` as another user with the mode 0700, then send as the
+  `/tmp/mqpost-UID` as another user with the mode 0700, then send as the
   user: expect the exit code 4.
 
 ## 2. Small work
@@ -100,9 +100,9 @@ transport. On two machines, A ("laptop") and B ("far"):
 - A take reads all of `new/` (about 2.5 ms for 10000 messages; V-021).
   A cache of names must not break REQ-020 (a returned message comes
   first); measure before a change.
-- The library is not safe for threads: now written in `mqmail.h`. Make
+- The library is not safe for threads: now written in `mqpost.h`. Make
   the counter safe if a user needs threads.
-- Done: `doc/mqmail-courier.service`, the courier as a service.
+- Done: `doc/mqpost-courier.service`, the courier as a service.
 - Done: `make check` runs all the builds of `make test` (gcc, clang, the
   sanitizers, poll-only) and `make lint`. Continuous integration on a
   server runs it on Linux and on a BSD (there is no remote yet).
@@ -112,14 +112,14 @@ transport. On two machines, A ("laptop") and B ("far"):
 - **Post-quantum signatures.** The plan is the hybrid `ed25519+mldsa65`
   (both signatures must be good), with mldsa-native (PQ Code Package),
   vendored and pinned like Monocypher. The signature file and the
-  envelope hold a signature of each size. Do this sooner if mqmail signs
+  envelope hold a signature of each size. Do this sooner if mqpost signs
   things that live long, for example the modules of functions.
 - **End-to-end encryption.** The header name `Encryption:` is kept:
   X25519 with XChaCha20-Poly1305 (Monocypher), then a hybrid with
   ML-KEM.
 - **An AMQP bridge.** Not designed.
 - **More transports** (TLS 1.3 with X25519MLKEM768, NNCP): a new command
-  in `hosts.conf`, with no change to mqmail.
+  in `hosts.conf`, with no change to mqpost.
 
 ## 4. Open in the design
 

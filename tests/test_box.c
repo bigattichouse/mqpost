@@ -8,7 +8,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include "tap.h"
-#include "mqmail.h"
+#include "mqpost.h"
 #include "internal.h"
 
 static char *root;
@@ -110,13 +110,13 @@ static void test_ephemeral(void)
         send_text(b, "x\n");
         mq_close(b);
     }
-    snprintf(p, sizeof p, "%s/mqmail-%ld/scratch/new", tmp, (long)geteuid());
+    snprintf(p, sizeof p, "%s/mqpost-%ld/scratch/new", tmp, (long)geteuid());
     ok(rc == MQ_OK && stat(p, &st) == 0 && count_in(root, "scratch", "new") == -1,
        "V-003 ephemeral-place: the mailbox is in TMPDIR, not in the root");
 
     /* V-092: the root of the ephemeral mailboxes with the mode 0777. (The
      * case of another owner needs a second user: not tested here.) */
-    snprintf(p, sizeof p, "%s/mqmail-%ld", tmp, (long)geteuid());
+    snprintf(p, sizeof p, "%s/mqpost-%ld", tmp, (long)geteuid());
     remove_tree(p);
     mkdir(p, 0777);
     chmod(p, 0777);

@@ -1,10 +1,20 @@
 # Changelog
 
-All important changes to mqmail are in this file. The format is
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and mqmail uses
+All important changes to mqpost are in this file. The format is
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and mqpost uses
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+### Changed
+
+- The project is mqpost now; it was mqmail (and before that, mqbox). The
+  command, the library (libmqpost.a, mqpost.h), the macros (MQPOST_*),
+  the environment (MQPOST_ROOT, MQPOST_RUNTIME), the ephemeral root
+  ($TMPDIR/mqpost-UID), the envelope line (mqpost-envelope), the notice
+  mailbox and types (mqpost, mqpost.bounce), and the Message-IDs
+  (@mqpost) have the new name. The C functions (mq_*) and the addresses
+  (mq://) keep theirs. Version 0.1.0 is the last one named mqmail.
 
 ### Added
 
@@ -40,7 +50,7 @@ and a test. See doc/plan.md for the next steps.
 
 ### Added
 
-- `mqmail ls` and mq_list; `mqmail --version` and MQMAIL_VERSION.
+- `mqpost ls` and mq_list; `mqpost --version` and MQPOST_VERSION.
 - The specification: requirements, design, risks, and a draft C API.
 - REQ-095 and the lease: a message in cur belongs to its receiver until
   its lease ends. The default lease is 300 s.
@@ -50,23 +60,23 @@ and a test. See doc/plan.md for the next steps.
 
 - The mailbox core in C: send, take, finish, and return, with leases,
   try counts, the folder dead, size and message limits, and the cleanup
-  of tmp. The library is libmqmail.a.
+  of tmp. The library is libmqpost.a.
 - The parser of messages, with a closed header set and limits on lines
   and headers. A fuzzer tests it with the sanitizers.
 - The parser of addresses.
-- The command mqmail: send, take, finish, return, count, show, header,
+- The command mqpost: send, take, finish, return, count, show, header,
   and body.
-- mq_deliver and `mqmail send --raw`: send a whole message as it is.
+- mq_deliver and `mqpost send --raw`: send a whole message as it is.
 - Tests in TAP for each Verify block of the core.
 - Watch: inotify on Linux, kqueue on the BSDs and macOS, and a poll each
-  1 s with `-DMQ_POLL_ONLY` or with neither. The command `mqmail watch`.
+  1 s with `-DMQ_POLL_ONLY` or with neither. The command `mqpost watch`.
 - mq_open_address and the arity check for functions.
 - Bounces: a message that goes to dead (expired, too old, or too many
   tries) sends a bounce to its Reply-To or its From.
 - The duplicate check: a take finishes a copy of a message in done
   without a delivery.
-- mq_clean and `mqmail clean`; mq_peek.
-- The dispatcher: mq_dispatch and `mqmail dispatch [-j N] [--once]
+- mq_clean and `mqpost clean`; mq_peek.
+- The dispatcher: mq_dispatch and `mqpost dispatch [-j N] [--once]
   [--runtime PATH]`. It runs each function with an external WASI runtime,
   sends the result to Reply-To, stops a run at its time limit, and pauses
   a function after 3 failures in 60 s.
@@ -76,7 +86,7 @@ and a test. See doc/plan.md for the next steps.
 - An example function (examples/add.c) and test modules in tests/wasm.
   `make test WASI_SDK=... IWASM=...` runs the dispatcher tests with the
   real runtime.
-- Signatures: mq_keygen, mq_public_key, mq_sign, and `mqmail keygen`,
+- Signatures: mq_keygen, mq_public_key, mq_sign, and `mqpost keygen`,
   `pubkey`, and `sign`. A mailbox with signatures=yes accepts only a
   message with a good Ed25519 signature from a key in keys=, and refuses
   a Message-ID that it got before (the folder got).
@@ -89,7 +99,7 @@ and a test. See doc/plan.md for the next steps.
 - `make install` and `make uninstall` (PREFIX, DESTDIR).
 - Tests for types=, for the dispatcher as a daemon (SIGTERM), and for -j.
 - The flag MQ_EXISTING for mq_open: open a mailbox only if it is there.
-- A man page, doc/mqmail.1; `make install` installs it.
+- A man page, doc/mqpost.1; `make install` installs it.
 - A test with crashes at random: 8 receivers and 2000 messages, and each
   message is in done one time.
 
@@ -97,12 +107,12 @@ and a test. See doc/plan.md for the next steps.
   byte_limit and reserve in box.conf.
 - Keys: `Signature: ALG:KEYID:SIG`, keys as `ALG:BASE64[@YYYY-MM-DD]`, a
   table of algorithms, a check of the signature again at a take, and the
-  date window. `mqmail clean` removes old replay records.
+  date window. `mqpost clean` removes old replay records.
 - A backoff for each return, and order=strict or order=skip.
-- The breaker of a function, and `mqmail resume`. A systemd unit in doc/.
+- The breaker of a function, and `mqpost resume`. A systemd unit in doc/.
 
-- Between machines: the outbox out.HOST, `mqmail courier` with the
-  transports of hosts.conf, and `mqmail receive` for the other side (no
+- Between machines: the outbox out.HOST, `mqpost courier` with the
+  transports of hosts.conf, and `mqpost receive` for the other side (no
   relay, no From of this host). `local =` in hosts.conf names this host.
 - Quotas for each sender (key id or peer), and no backscatter: no bounce
   to another host for a message with no good signature.
@@ -111,7 +121,7 @@ and a test. See doc/plan.md for the next steps.
   the file sig/HASH of its mailbox (BLAKE2b-256 of the whole message),
   written before the message is in new. Between hosts, a message and its
   signature go in one envelope, read by the lengths of its parts.
-  `mqmail sign` writes an envelope; `send --raw` and `receive` take one.
+  `mqpost sign` writes an envelope; `send --raw` and `receive` take one.
   A signature of any size fits, and each header line keeps 998 bytes.
 
 ### Changed
@@ -136,5 +146,5 @@ and a test. See doc/plan.md for the next steps.
   ended.
 - mq_dispatch kept its signal handlers after it returned. Now it puts
   back the handlers of the caller.
-- `mqmail finish` and `mqmail return` on a wrong path made a mailbox
+- `mqpost finish` and `mqpost return` on a wrong path made a mailbox
   there. Now they exit 1.

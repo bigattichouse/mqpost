@@ -1,6 +1,6 @@
 /* Addresses and the message parser: V-040, V-042, V-014, V-084, V-085. */
 #include "tap.h"
-#include "mqmail.h"
+#include "mqpost.h"
 #include "internal.h"
 
 static int deliver(const char *root, const char *msg)
@@ -87,15 +87,15 @@ int main(void)
     {
         const char *mp, *sp;
         size_t ml, sl;
-        static const char good[] = "mqmail-envelope 1 5 3\n\nabc\nsig";
+        static const char good[] = "mqpost-envelope 1 5 3\n\nabc\nsig";
         ok(mq__envelope(good, sizeof good - 1, &mp, &ml, &sp, &sl) == 1 && ml == 5 && sl == 3 &&
            memcmp(sp, "sig", 3) == 0, "V-119 envelope-lengths: an envelope whose lengths agree");
         ok(mq__envelope(good, sizeof good - 2, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
-           mq__envelope("mqmail-envelope 1 6 3\n\nabc\nsig", 30, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
-           mq__envelope("mqmail-envelope 1 05 3\n\nabc\nsig", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
-           mq__envelope("mqmail-envelope 1 5 3 \n\nabc\nsig", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
-           mq__envelope("mqmail-envelope 1 1234567890 3\n", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
-           mq__envelope("mqmail-envelope 2 5 3\n\nabc\nsig", 30, &mp, &ml, &sp, &sl) == 0,
+           mq__envelope("mqpost-envelope 1 6 3\n\nabc\nsig", 30, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqpost-envelope 1 05 3\n\nabc\nsig", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqpost-envelope 1 5 3 \n\nabc\nsig", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqpost-envelope 1 1234567890 3\n", 31, &mp, &ml, &sp, &sl) == MQ_EREFUSED &&
+           mq__envelope("mqpost-envelope 2 5 3\n\nabc\nsig", 30, &mp, &ml, &sp, &sl) == 0,
            "V-119 envelope-lengths: a short input, a long length, a leading zero, a blank, ten digits are refused");
         ok(mq__envelope("Type: t\n\nb", 11, &mp, &ml, &sp, &sl) == 0, "envelope: a plain message is not an envelope");
     }
@@ -105,11 +105,11 @@ int main(void)
         static char big[131200];
         const char *mp, *sp;
         size_t ml, sl, hl;
-        hl = (size_t)snprintf(big, sizeof big, "mqmail-envelope 1 3 131072\n\nb\n");
+        hl = (size_t)snprintf(big, sizeof big, "mqpost-envelope 1 3 131072\n\nb\n");
         memset(big + hl, 'A', 131072);
         ok(mq__envelope(big, hl + 131072, &mp, &ml, &sp, &sl) == 1 && sl == 131072,
            "V-153 signature-size: a signature of 131072 bytes is accepted");
-        hl = (size_t)snprintf(big, sizeof big, "mqmail-envelope 1 3 131073\n\nb\n");
+        hl = (size_t)snprintf(big, sizeof big, "mqpost-envelope 1 3 131073\n\nb\n");
         memset(big + hl, 'A', 131073);
         ok(mq__envelope(big, hl + 131073, &mp, &ml, &sp, &sl) == MQ_EREFUSED,
            "V-153 signature-size: a signature of 131073 bytes is refused");

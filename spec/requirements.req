@@ -1,7 +1,7 @@
-# mqmail — requirements
+# mqpost — requirements
 
 *Written in the `blueprint-specification` format (spec/blueprint-specification.md).
-mqmail is a mailbox and message queue for functions, in POSIX C. A mailbox is
+mqpost is a mailbox and message queue for functions, in POSIX C. A mailbox is
 a directory with Maildir semantics. A message is a small text file with
 headers and a body, like mail. A function is a WebAssembly module with a
 mailbox of its own. A URI names each mailbox and each function, with the
@@ -18,9 +18,9 @@ not another owner.
 ## Glossary
 
 ```blueprint
-Glossary Mqmail {
+Glossary Mqpost {
   names: [mailbox, message, sender, receiver, function, dispatcher, header, body,
-          root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, lease, mqmail,
+          root, durable mailbox, ephemeral mailbox, address, arity, bounce, dead letter, lease, mqpost,
           outbox, courier, transport, key id, date window, backoff, breaker, quota,
           signature file, envelope],
   verbs: [send, take, finish, return, bounce, run, watch, refuse, create, remove, check],
@@ -57,7 +57,7 @@ Glossary Mqmail {
 ## Mailboxes
 
 Requirement REQ-001 [event]:
-  When a sender sends to a mailbox that does not exist, mqmail shall create the mailbox.
+  When a sender sends to a mailbox that does not exist, mqpost shall create the mailbox.
   Because a sender must not need a separate step to make a mailbox.
   Level: system.
 
@@ -71,7 +71,7 @@ Requirement REQ-001 [event]:
     Expect one message in the folder new.
 
 Requirement REQ-002 [ubiquitous]:
-  mqmail shall create each mailbox folder with the mode 0700.
+  mqpost shall create each mailbox folder with the mode 0700.
   Because the messages of a user must not be readable by other users.
   Level: system.
 
@@ -81,7 +81,7 @@ Requirement REQ-002 [ubiquitous]:
     Expect the mode 0700 (exact) on each folder of the mailbox.
 
 Requirement REQ-003 [ubiquitous]:
-  mqmail shall keep an ephemeral mailbox in the temporary directory of the system.
+  mqpost shall keep an ephemeral mailbox in the temporary directory of the system.
   Because some queues must go away when the machine restarts.
   Level: system.
 
@@ -92,12 +92,12 @@ Requirement REQ-003 [ubiquitous]:
     Expect no mailbox "scratch" in the root.
 
 Requirement REQ-004 [event]:
-  When a sender sends to a durable mailbox, mqmail shall write the message to the disk before the message is in the folder new.
+  When a sender sends to a durable mailbox, mqpost shall write the message to the disk before the message is in the folder new.
   Because a durable message must stay after a power failure.
   Level: system.
 
   Verify V-004 durable-sync:
-    Given a durable mailbox and a trace of the system calls of mqmail.
+    Given a durable mailbox and a trace of the system calls of mqpost.
     When a sender sends one message.
     Expect an fsync of the message file before the rename into the folder new.
     Expect an fsync of the folder new after the rename.
@@ -105,7 +105,7 @@ Requirement REQ-004 [event]:
 ## Sending
 
 Requirement REQ-010 [event]:
-  When a sender sends a message, mqmail shall write the message into the folder tmp and then rename the message into the folder new.
+  When a sender sends a message, mqpost shall write the message into the folder tmp and then rename the message into the folder new.
   Because a receiver must never see a part of a message.
   Level: system.
 
@@ -115,7 +115,7 @@ Requirement REQ-010 [event]:
     Expect each message that the receiver reads to be complete.
 
 Requirement REQ-011 [ubiquitous]:
-  mqmail shall give each message a Message-ID that is unique on the machine.
+  mqpost shall give each message a Message-ID that is unique on the machine.
   Because a receiver uses the Message-ID to find a message that it got two times.
   Level: system.
 
@@ -125,7 +125,7 @@ Requirement REQ-011 [ubiquitous]:
     Expect 80000 (exact) different Message-IDs.
 
 Requirement REQ-012 [ubiquitous]:
-  mqmail shall give the messages of one sender to one mailbox in the order of sending.
+  mqpost shall give the messages of one sender to one mailbox in the order of sending.
   Because the messages between two parties arrive in order, as in Erlang.
   Level: system.
 
@@ -135,7 +135,7 @@ Requirement REQ-012 [ubiquitous]:
     Expect the bodies 1 to 1000 (exact) in that order.
 
 Requirement REQ-013 [unwanted]:
-  If a message is larger than the size limit of the mailbox, then mqmail shall refuse the message.
+  If a message is larger than the size limit of the mailbox, then mqpost shall refuse the message.
   Because one large message must not fill the disk.
   Level: system.
 
@@ -146,7 +146,7 @@ Requirement REQ-013 [unwanted]:
     Expect no new message in the mailbox.
 
 Requirement REQ-014 [unwanted]:
-  If a message has a header that is not in the header set, then mqmail shall refuse the message.
+  If a message has a header that is not in the header set, then mqpost shall refuse the message.
   Because a closed header set keeps the messages simple to check.
   Level: system.
 
@@ -158,7 +158,7 @@ Requirement REQ-014 [unwanted]:
 ## Receiving
 
 Requirement REQ-020 [event]:
-  When a receiver takes from a mailbox, mqmail shall give the receiver the oldest message in the folder new.
+  When a receiver takes from a mailbox, mqpost shall give the receiver the oldest message in the folder new.
   Because the queue works through its messages in order.
   Level: system.
 
@@ -168,7 +168,7 @@ Requirement REQ-020 [event]:
     Expect the first message that the sender sent.
 
 Requirement REQ-021 [event]:
-  When two receivers take from one mailbox at the same time, mqmail shall give each message to one receiver only.
+  When two receivers take from one mailbox at the same time, mqpost shall give each message to one receiver only.
   Because a message must be handled one time in normal operation.
   Level: system.
 
@@ -178,7 +178,7 @@ Requirement REQ-021 [event]:
     Expect each message taken by exactly one receiver.
 
 Requirement REQ-022 [event]:
-  When a receiver finishes a message, mqmail shall move the message into the folder done.
+  When a receiver finishes a message, mqpost shall move the message into the folder done.
   Because the folder done is the record of the handled messages.
   Level: system.
 
@@ -189,7 +189,7 @@ Requirement REQ-022 [event]:
     Expect no message in the folder cur.
 
 Requirement REQ-023 [event]:
-  When a receiver takes from a mailbox, mqmail shall give a message in cur with an ended lease before the messages in new.
+  When a receiver takes from a mailbox, mqpost shall give a message in cur with an ended lease before the messages in new.
   Because a message that a receiver took before a crash must get one more try.
   Level: system.
 
@@ -200,7 +200,7 @@ Requirement REQ-023 [event]:
     Expect the message from the folder cur.
 
 Requirement REQ-024 [event]:
-  When a receiver returns a message, mqmail shall add one to the try count of the message.
+  When a receiver returns a message, mqpost shall add one to the try count of the message.
   Because a message that always fails must not loop for ever.
   Level: system.
 
@@ -210,7 +210,7 @@ Requirement REQ-024 [event]:
     Expect a try count of 1 (exact) on the message.
 
 Requirement REQ-025 [event]:
-  When the try count of a message is more than the try limit of the mailbox, mqmail shall move the message into the folder dead.
+  When the try count of a message is more than the try limit of the mailbox, mqpost shall move the message into the folder dead.
   Because a person must look at a message that always fails.
   Level: system.
 
@@ -220,7 +220,7 @@ Requirement REQ-025 [event]:
     Expect the message in the folder dead.
 
 Requirement REQ-026 [event]:
-  When a message is older than its Expires header, mqmail shall send a bounce to the sender of the message.
+  When a message is older than its Expires header, mqpost shall send a bounce to the sender of the message.
   Because a message must not go away without a word.
   Level: system.
 
@@ -233,7 +233,7 @@ Requirement REQ-026 [event]:
 ## Watching
 
 Requirement REQ-030 [event]:
-  When a message arrives in a mailbox, mqmail shall wake each receiver that watches the mailbox.
+  When a message arrives in a mailbox, mqpost shall wake each receiver that watches the mailbox.
   Because a receiver must not need to poll fast.
   Level: system.
 
@@ -243,30 +243,30 @@ Requirement REQ-030 [event]:
     Expect the receiver awake in 0 ms to 200 ms after the send (source: design target).
 
 Requirement REQ-031 [state]:
-  While the system has no file change notice, mqmail shall check the mailbox at a fixed interval.
-  Because mqmail must work on each POSIX system.
+  While the system has no file change notice, mqpost shall check the mailbox at a fixed interval.
+  Because mqpost must work on each POSIX system.
   Level: system.
 
   Verify V-031 poll-fallback:
-    Given mqmail built without inotify and kqueue.
+    Given mqpost built without inotify and kqueue.
     When a sender sends one message to a watched mailbox.
     Expect the receiver awake in 0 s to 2 s after the send (source: design target).
 
 ## Addresses
 
 Requirement REQ-040 [ubiquitous]:
-  mqmail shall accept an address in the form mq://HOST/MAILBOX or mq://HOST/SERVICE/FUNCTION/ARITY.
+  mqpost shall accept an address in the form mq://HOST/MAILBOX or mq://HOST/SERVICE/FUNCTION/ARITY.
   Because one form of name must reach a mailbox and a function.
   Level: system.
 
   Verify V-040 address-forms:
     Given the addresses mq://local/notes and mq://local/notes/add/2.
-    When mqmail parses each address.
+    When mqpost parses each address.
     Expect the mailbox "notes" from the first address.
     Expect the function "add" of the service "notes" with arity 2 (exact) from the second address.
 
 Requirement REQ-041 [unwanted]:
-  If a message for a function has a number of arguments that is not the arity of the address, then mqmail shall refuse the message.
+  If a message for a function has a number of arguments that is not the arity of the address, then mqpost shall refuse the message.
   Because a function must get exactly the arguments that it takes.
   Level: system.
 
@@ -276,13 +276,13 @@ Requirement REQ-041 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-042 [unwanted]:
-  If an address has a part with a slash, a dot-dot, or a character outside the address set, then mqmail shall refuse the address.
+  If an address has a part with a slash, a dot-dot, or a character outside the address set, then mqpost shall refuse the address.
   Because an address must never reach a directory outside the root.
   Level: system.
 
   Verify V-042 address-safety:
     Given the addresses mq://local/../etc and mq://local/a%2Fb.
-    When mqmail parses each address.
+    When mqpost parses each address.
     Expect a refusal for each address.
 
 ## Functions
@@ -341,7 +341,7 @@ Requirement REQ-054 [event]:
 ## Security
 
 Requirement REQ-060 [unwanted]:
-  If a mailbox folder is a symbolic link, then mqmail shall refuse the mailbox.
+  If a mailbox folder is a symbolic link, then mqpost shall refuse the mailbox.
   Because a link can move messages to a place that the owner did not choose.
   Level: system.
 
@@ -351,7 +351,7 @@ Requirement REQ-060 [unwanted]:
     Expect the exit code 4 (exact) from the send.
 
 Requirement REQ-061 [state]:
-  While a mailbox requires signatures, mqmail shall accept only a message with a good Ed25519 signature from a listed key.
+  While a mailbox requires signatures, mqpost shall accept only a message with a good Ed25519 signature from a listed key.
   Because a message from another machine must come from a known sender.
   Level: system.
 
@@ -363,22 +363,22 @@ Requirement REQ-061 [state]:
 ## The command and the library
 
 Requirement REQ-070 [ubiquitous]:
-  mqmail shall give each operation as a command and as a C function.
+  mqpost shall give each operation as a command and as a C function.
   Because a shell script and a C program must use the same mailboxes.
   Level: system.
 
   Verify V-070 cli-and-lib:
-    Given the command mqmail and the library libmqmail.
+    Given the command mqpost and the library libmqpost.
     When a shell script sends a message with the command and a C program takes it with the library.
     Expect the same body in the C program.
 
 Requirement REQ-071 [ubiquitous]:
-  mqmail shall compile with a C99 compiler and the POSIX.1-2008 interfaces only.
-  Because mqmail must run on each POSIX system.
+  mqpost shall compile with a C99 compiler and the POSIX.1-2008 interfaces only.
+  Because mqpost must run on each POSIX system.
   Level: system.
 
   Verify V-071 posix-only:
-    Given the source of mqmail.
+    Given the source of mqpost.
     When the build runs with -std=c99, -D_POSIX_C_SOURCE=200809L, and -Werror.
     Expect a build with no errors.
 
@@ -388,7 +388,7 @@ Requirement REQ-071 [ubiquitous]:
 mitigations that the requirements above do not already give.*
 
 Requirement REQ-080 [event]:
-  When mqmail takes a message from the folder cur, mqmail shall add one to the try count of the message.
+  When mqpost takes a message from the folder cur, mqpost shall add one to the try count of the message.
   Because a message that crashes the receiver must not come back without end after each restart.
   Level: system.
 
@@ -398,7 +398,7 @@ Requirement REQ-080 [event]:
     Expect a try count of 1 (exact) on the message.
 
 Requirement REQ-081 [event]:
-  When mqmail opens a mailbox, mqmail shall remove each file in the folder tmp that is older than 36 h.
+  When mqpost opens a mailbox, mqpost shall remove each file in the folder tmp that is older than 36 h.
   Because a send that a crash stopped leaves a file in tmp that no process finishes.
   Level: system.
 
@@ -409,7 +409,7 @@ Requirement REQ-081 [event]:
     Expect the file in tmp that is newer than 36 h (exact).
 
 Requirement REQ-082 [event]:
-  When a receiver takes a message whose Message-ID is in the folder done, mqmail shall finish the message without a delivery.
+  When a receiver takes a message whose Message-ID is in the folder done, mqpost shall finish the message without a delivery.
   Because at-least-once delivery can give one message two times.
   Level: system.
 
@@ -420,7 +420,7 @@ Requirement REQ-082 [event]:
     Expect the copy in the folder done.
 
 Requirement REQ-083 [event]:
-  When a message is older than the maximum age of its mailbox, mqmail shall move the message into the folder dead.
+  When a message is older than the maximum age of its mailbox, mqpost shall move the message into the folder dead.
   Because a stale message can start an action that is no longer right.
   Level: system.
 
@@ -431,7 +431,7 @@ Requirement REQ-083 [event]:
     Expect a bounce to the sender of the message.
 
 Requirement REQ-084 [unwanted]:
-  If a header line is longer than 998 bytes, then mqmail shall refuse the message.
+  If a header line is longer than 998 bytes, then mqpost shall refuse the message.
   Because a parser with a fixed buffer must never write past its end.
   Level: system.
 
@@ -441,7 +441,7 @@ Requirement REQ-084 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-085 [unwanted]:
-  If a message has more than 32 header lines, then mqmail shall refuse the message.
+  If a message has more than 32 header lines, then mqpost shall refuse the message.
   Because a message with many headers can use much memory in the parser.
   Level: system.
 
@@ -451,7 +451,7 @@ Requirement REQ-085 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-086 [ubiquitous]:
-  The message parser of mqmail shall stay inside the bounds of its buffers for each input.
+  The message parser of mqpost shall stay inside the bounds of its buffers for each input.
   Because a message comes from a sender that the receiver does not control.
   Level: system.
 
@@ -462,7 +462,7 @@ Requirement REQ-086 [ubiquitous]:
     Expect no crash.
 
 Requirement REQ-087 [unwanted]:
-  If a header value from a sender has a carriage return or a line feed, then mqmail shall refuse the message.
+  If a header value from a sender has a carriage return or a line feed, then mqpost shall refuse the message.
   Because a line break in a value can add a false header to the message.
   Level: system.
 
@@ -472,7 +472,7 @@ Requirement REQ-087 [unwanted]:
     Expect the result MQ_EREFUSED (exact).
 
 Requirement REQ-088 [unwanted]:
-  If the disk is full during a send, then mqmail shall remove the part of the message in tmp.
+  If the disk is full during a send, then mqpost shall remove the part of the message in tmp.
   Because a full disk must not leave a part of a message that a receiver can find.
   Level: system.
 
@@ -484,7 +484,7 @@ Requirement REQ-088 [unwanted]:
     Expect no file in new.
 
 Requirement REQ-089 [unwanted]:
-  If a mailbox has more messages than its message limit, then mqmail shall refuse a new message for that mailbox.
+  If a mailbox has more messages than its message limit, then mqpost shall refuse a new message for that mailbox.
   Because a flood of messages must not fill the disk.
   Level: system.
 
@@ -494,7 +494,7 @@ Requirement REQ-089 [unwanted]:
     Expect the exit code 5 (exact) from the send.
 
 Requirement REQ-090 [event]:
-  When the clock of the system goes back, mqmail shall keep the order of sending for the messages of one sender.
+  When the clock of the system goes back, mqpost shall keep the order of sending for the messages of one sender.
   Because a clock step after a restart must not change the order of the queue.
   Level: system.
 
@@ -504,7 +504,7 @@ Requirement REQ-090 [event]:
     Expect the first message before the second message.
 
 Requirement REQ-091 [ubiquitous]:
-  mqmail shall open each file of a mailbox relative to a descriptor of the mailbox folder, with no link following.
+  mqpost shall open each file of a mailbox relative to a descriptor of the mailbox folder, with no link following.
   Because a check of a path and a later open of the same path can see two different files.
   Level: system.
 
@@ -514,12 +514,12 @@ Requirement REQ-091 [ubiquitous]:
     Expect no message outside the mailbox.
 
 Requirement REQ-092 [unwanted]:
-  If another user owns the root of the ephemeral mailboxes, or its mode is not 0700, then mqmail shall refuse it.
+  If another user owns the root of the ephemeral mailboxes, or its mode is not 0700, then mqpost shall refuse it.
   Because another user can make that directory first, in a shared temporary directory.
   Level: system.
 
   Verify V-092 ephemeral-owner:
-    Given a directory $TMPDIR/mqmail-UID that another user made with the mode 0777.
+    Given a directory $TMPDIR/mqpost-UID that another user made with the mode 0777.
     When the user sends to an ephemeral mailbox.
     Expect the exit code 4 (exact) from the send.
 
@@ -535,7 +535,7 @@ Requirement REQ-093 [ubiquitous]:
     Expect a try count of 1 (exact) on the message.
 
 Requirement REQ-094 [unwanted]:
-  If a signed message has a Message-ID that the mailbox already got, then mqmail shall refuse the message.
+  If a signed message has a Message-ID that the mailbox already got, then mqpost shall refuse the message.
   Because an attacker can send a copy of a good signed message again.
   Level: system.
 
@@ -545,7 +545,7 @@ Requirement REQ-094 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-095 [ubiquitous]:
-  mqmail shall give a message in the folder cur to no other receiver before its lease ends.
+  mqpost shall give a message in the folder cur to no other receiver before its lease ends.
   Because a receiver that is alive must handle its message alone.
   Level: system.
 
@@ -556,7 +556,7 @@ Requirement REQ-095 [ubiquitous]:
     Expect no message for the second receiver.
 
 Requirement REQ-096 [unwanted]:
-  If an address names the folder functions or the folder data of the root, then mqmail shall refuse the address.
+  If an address names the folder functions or the folder data of the root, then mqpost shall refuse the address.
   Because a mailbox in those folders can mix messages with the modules or the data of the functions.
   Level: system.
 
@@ -567,7 +567,7 @@ Requirement REQ-096 [unwanted]:
     Expect no folder new in the folder functions or in the folder data.
 
 Requirement REQ-097 [event]:
-  When a sender sends to a mailbox by a name in the form SERVICE.FUNCTION.ARITY, mqmail shall check the arity of the message.
+  When a sender sends to a mailbox by a name in the form SERVICE.FUNCTION.ARITY, mqpost shall check the arity of the message.
   Because the name of the mailbox of a function must not skip the arity check.
   Level: system.
 
@@ -579,7 +579,7 @@ Requirement REQ-097 [event]:
 ## Between machines
 
 Requirement REQ-100 [event]:
-  When a sender sends to an address of another host, mqmail shall put the message in the outbox of that host.
+  When a sender sends to an address of another host, mqpost shall put the message in the outbox of that host.
   Because a message must wait on the machine of the sender until the courier can move it.
   Level: system.
 
@@ -591,7 +591,7 @@ Requirement REQ-100 [event]:
 
 Requirement REQ-101 [ubiquitous]:
   The courier shall get the transport of each host from the file hosts.conf in the root.
-  Because the way to reach a host must change without a change to mqmail.
+  Because the way to reach a host must change without a change to mqpost.
   Level: system.
 
   Verify V-101 transport:
@@ -632,54 +632,54 @@ Requirement REQ-104 [unwanted]:
     Expect a try count of 1 (exact) on the message.
 
 Requirement REQ-105 [event]:
-  When mqmail receive gets a message, mqmail shall send the message to the mailbox of its To header.
+  When mqpost receive gets a message, mqpost shall send the message to the mailbox of its To header.
   Because the other side of a transport must deliver each message to its mailbox.
   Level: system.
 
   Verify V-105 receive:
     Given a message with the To header mq://local/notes.
-    When the message goes to mqmail receive on its standard input.
+    When the message goes to mqpost receive on its standard input.
     Expect the exit code 0 (exact).
     Expect the message in the folder new of the mailbox "notes".
 
 Requirement REQ-106 [unwanted]:
-  If the To header of a received message names another host, then mqmail receive shall refuse the message.
+  If the To header of a received message names another host, then mqpost receive shall refuse the message.
   Because a receiver must not send messages on for other hosts.
   Level: system.
 
   Verify V-106 no-relay:
     Given a message with the To header mq://elsewhere/notes.
-    When the message goes to mqmail receive.
+    When the message goes to mqpost receive.
     Expect the exit code 3 (exact).
     Expect no outbox "out.elsewhere".
     Expect the exit code 3 (exact) for the To header mq://local/out.elsewhere.
 
 Requirement REQ-107 [unwanted]:
-  If the From header of a received message names this host, then mqmail receive shall refuse the message.
+  If the From header of a received message names this host, then mqpost receive shall refuse the message.
   Because a message from another host can not come from this host, and a bounce to it can fill a local mailbox.
   Level: system.
 
   Verify V-107 no-local-from:
     Given a message with the From header mq://local/victim.
-    When the message goes to mqmail receive.
+    When the message goes to mqpost receive.
     Expect the exit code 3 (exact).
 
 ## Keys
 
 Requirement REQ-110 [ubiquitous]:
-  mqmail shall put the algorithm and the key id in each signature file.
+  mqpost shall put the algorithm and the key id in each signature file.
   Because a receiver must find the key and the algorithm without a try of each key.
   Level: system.
 
   Verify V-110 signature-form:
-    Given a message that mqmail signs with an Ed25519 key.
+    Given a message that mqpost signs with an Ed25519 key.
     When a receiver reads its signature file.
     Expect the algorithm name "ed25519" (exact) in the file.
     Expect the key id of the key in the file.
     Expect a good signature of the whole message in the file.
 
 Requirement REQ-111 [unwanted]:
-  If a signature has an algorithm that mqmail does not know, then mqmail shall refuse the message.
+  If a signature has an algorithm that mqpost does not know, then mqpost shall refuse the message.
   Because an unknown algorithm must not pass as a good signature.
   Level: system.
 
@@ -689,7 +689,7 @@ Requirement REQ-111 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-112 [unwanted]:
-  If a listed key is past its end date, then mqmail shall refuse a message that the key signed.
+  If a listed key is past its end date, then mqpost shall refuse a message that the key signed.
   Because the damage of a stolen key must stop at a known time.
   Level: system.
 
@@ -699,7 +699,7 @@ Requirement REQ-112 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-113 [event]:
-  When a receiver takes a signed message whose key is not listed now, mqmail shall move the message into the folder dead.
+  When a receiver takes a signed message whose key is not listed now, mqpost shall move the message into the folder dead.
   Because a removed key must stop each of its messages, also the messages in the queue.
   Level: system.
 
@@ -710,7 +710,7 @@ Requirement REQ-113 [event]:
     Expect the message in the folder dead.
 
 Requirement REQ-114 [unwanted]:
-  If the Date of a signed message is outside the date window of the mailbox, then mqmail shall refuse the message.
+  If the Date of a signed message is outside the date window of the mailbox, then mqpost shall refuse the message.
   Because an old signed message can be a replay that the mailbox no longer remembers.
   Level: system.
 
@@ -720,19 +720,19 @@ Requirement REQ-114 [unwanted]:
     Expect the exit code 3 (exact) from the send.
 
 Requirement REQ-115 [event]:
-  When mqmail cleans a mailbox that requires signatures, mqmail shall remove each replay record older than two date windows.
+  When mqpost cleans a mailbox that requires signatures, mqpost shall remove each replay record older than two date windows.
   Because the date window refuses those messages, and the records must not fill the disk.
   Level: system.
 
   Verify V-115 got-cleanup:
     Given a replay record 172801 s (exact) old and a date window of 86400 s (exact).
-    When mqmail cleans the mailbox.
+    When mqpost cleans the mailbox.
     Expect no replay record.
 
 ## Restarts
 
 Requirement REQ-120 [event]:
-  When a receiver returns a message, mqmail shall delay the next try of the message by its backoff.
+  When a receiver returns a message, mqpost shall delay the next try of the message by its backoff.
   Because a message that fails at once must not fail again at once.
   Level: system.
 
@@ -743,7 +743,7 @@ Requirement REQ-120 [event]:
     Expect the message for a take 2 s (exact) after the return.
 
 Requirement REQ-121 [ubiquitous]:
-  mqmail shall make the backoff two times longer for each try, up to the backoff limit of the mailbox.
+  mqpost shall make the backoff two times longer for each try, up to the backoff limit of the mailbox.
   Because a message that fails many times must not use the dispatcher all the time.
   Level: system.
 
@@ -754,7 +754,7 @@ Requirement REQ-121 [ubiquitous]:
     Expect a backoff of 4 s to 5 s after the fourth return (source: design target).
 
 Requirement REQ-122 [state]:
-  While a mailbox has the order strict, mqmail shall give no message behind a message that waits for its backoff.
+  While a mailbox has the order strict, mqpost shall give no message behind a message that waits for its backoff.
   Because some queues must keep the order of sending also when a message fails.
   Level: system.
 
@@ -764,7 +764,7 @@ Requirement REQ-122 [state]:
     Expect no message for the receiver.
 
 Requirement REQ-123 [state]:
-  While a mailbox has the order skip, mqmail shall give the oldest message that does not wait for its backoff.
+  While a mailbox has the order skip, mqpost shall give the oldest message that does not wait for its backoff.
   Because some queues must not stop for one message that fails.
   Level: system.
 
@@ -782,7 +782,7 @@ Requirement REQ-124 [event]:
     Given a function that fails for each message, and 3 (exact) messages.
     When the dispatcher runs the function.
     Expect an open breaker.
-    Expect a message in the mailbox "mqmail".
+    Expect a message in the mailbox "mqpost".
     Expect no message in the folder dead.
 
 Requirement REQ-128 [state]:
@@ -805,7 +805,7 @@ Requirement REQ-125 [event]:
     Given an open breaker with a cooldown of 1 s (exact) and a function that works now.
     When 2 s go by and the dispatcher runs.
     Expect a closed breaker.
-    Expect a message in the mailbox "mqmail".
+    Expect a message in the mailbox "mqpost".
 
 Requirement REQ-126 [event]:
   When the dispatcher opens the breaker of a function again, the dispatcher shall make its cooldown two times longer, up to 600 s.
@@ -818,19 +818,19 @@ Requirement REQ-126 [event]:
     Expect a cooldown of 20 s (exact).
 
 Requirement REQ-127 [event]:
-  When a person runs mqmail resume for a function, mqmail shall close the breaker of the function.
+  When a person runs mqpost resume for a function, mqpost shall close the breaker of the function.
   Because a person who changed the module of a function must not wait for the cooldown.
   Level: system.
 
   Verify V-127 resume:
     Given an open breaker.
-    When a person runs mqmail resume with the address of the function.
+    When a person runs mqpost resume with the address of the function.
     Expect a closed breaker.
 
 ## Floods
 
 Requirement REQ-130 [unwanted]:
-  If a refusal can change later, then mqmail shall give the exit code 5.
+  If a refusal can change later, then mqpost shall give the exit code 5.
   Because a sender must try again later for a full queue, and must not try again for a bad message.
   Level: system.
 
@@ -840,7 +840,7 @@ Requirement REQ-130 [unwanted]:
     Expect the exit code 5 (exact) from the send.
 
 Requirement REQ-131 [unwanted]:
-  If the free space of the disk of a mailbox is less than its reserve, then mqmail shall refuse a new message.
+  If the free space of the disk of a mailbox is less than its reserve, then mqpost shall refuse a new message.
   Because the disk must keep space for the system and for the messages in the queue. The refusal can change later (REQ-130).
   Level: system.
 
@@ -850,7 +850,7 @@ Requirement REQ-131 [unwanted]:
     Expect the exit code 5 (exact) from the send.
 
 Requirement REQ-132 [unwanted]:
-  If the messages in new are larger than the byte limit of the mailbox, then mqmail shall refuse a new message.
+  If the messages in new are larger than the byte limit of the mailbox, then mqpost shall refuse a new message.
   Because many small messages can fill the disk also under the message limit. The refusal can change later (REQ-130).
   Level: system.
 
@@ -860,7 +860,7 @@ Requirement REQ-132 [unwanted]:
     Expect the exit code 5 (exact) from the send.
 
 Requirement REQ-133 [unwanted]:
-  If a sender is over its quota for a mailbox, then mqmail shall refuse its message.
+  If a sender is over its quota for a mailbox, then mqpost shall refuse its message.
   Because one sender must not fill a mailbox that other senders use. The refusal can change later (REQ-130).
   Level: system.
 
@@ -870,19 +870,19 @@ Requirement REQ-133 [unwanted]:
     Expect the exit code 5 (exact) from the eleventh send only.
 
 Requirement REQ-134 [unwanted]:
-  If the sender of a dead letter is on another host and the message has no good signature, then mqmail shall send no bounce.
+  If the sender of a dead letter is on another host and the message has no good signature, then mqpost shall send no bounce.
   Because a bounce to a false sender address sends unwanted messages to a third party.
   Level: system.
 
   Verify V-134 no-backscatter:
     Given a received message from mq://far/x with no signature, and a mailbox that moves it into dead.
-    When mqmail moves the message into dead.
+    When mqpost moves the message into dead.
     Expect no message in the outbox "out.far".
 
 ## Signature files
 
 Requirement REQ-116 [ubiquitous]:
-  mqmail shall keep the signature of a message in the folder sig, in a file named by the BLAKE2b-256 hash of the message.
+  mqpost shall keep the signature of a message in the folder sig, in a file named by the BLAKE2b-256 hash of the message.
   Because a large signature must not change the message, and a rename must move one file only.
   Level: system.
 
@@ -893,17 +893,17 @@ Requirement REQ-116 [ubiquitous]:
     Expect no Signature header in the message.
 
 Requirement REQ-117 [event]:
-  When mqmail delivers a signed message, mqmail shall write the signature file before the message is in the folder new.
+  When mqpost delivers a signed message, mqpost shall write the signature file before the message is in the folder new.
   Because a receiver that sees a message must find its signature.
   Level: system.
 
   Verify V-117 signature-first:
-    Given a mailbox that requires signatures and a trace of the system calls of mqmail.
+    Given a mailbox that requires signatures and a trace of the system calls of mqpost.
     When a sender sends a signed message.
     Expect the rename of the signature file before the rename of the message into the folder new.
 
 Requirement REQ-118 [ubiquitous]:
-  mqmail shall move a signed message and its signature between hosts in one envelope.
+  mqpost shall move a signed message and its signature between hosts in one envelope.
   Because the courier must not move a message without its signature.
   Level: system.
 
@@ -914,7 +914,7 @@ Requirement REQ-118 [ubiquitous]:
     Expect its signature file in the folder sig of the other mailbox.
 
 Requirement REQ-119 [unwanted]:
-  If the lengths in an envelope do not agree with its parts, then mqmail shall refuse the envelope.
+  If the lengths in an envelope do not agree with its parts, then mqpost shall refuse the envelope.
   Because a parser must read each part by its length, and not look for a mark.
   Level: system.
 
@@ -926,7 +926,7 @@ Requirement REQ-119 [unwanted]:
 ## Signed messages that leave
 
 Requirement REQ-140 [event]:
-  When an outbox gets a message with a signature, mqmail shall check the signature with the keys of the outbox.
+  When an outbox gets a message with a signature, mqpost shall check the signature with the keys of the outbox.
   Because a message with a bad signature must not leave the machine.
   Level: system.
 
@@ -937,8 +937,8 @@ Requirement REQ-140 [event]:
     Expect the exit code 3 (exact) from each of the other sends.
 
 Requirement REQ-141 [unwanted]:
-  If an outbox has no key, then mqmail shall refuse each message with a signature for that outbox.
-  Because a signature that mqmail can not check must not pass as a good one.
+  If an outbox has no key, then mqpost shall refuse each message with a signature for that outbox.
+  Because a signature that mqpost can not check must not pass as a good one.
   Level: system.
 
   Verify V-141 outbox-no-key:
@@ -948,7 +948,7 @@ Requirement REQ-141 [unwanted]:
     Expect the exit code 0 (exact) from the send of a message with no signature.
 
 Requirement REQ-142 [event]:
-  When the courier takes a signed message whose key the outbox no longer has, mqmail shall move the message into dead.
+  When the courier takes a signed message whose key the outbox no longer has, mqpost shall move the message into dead.
   Because a removed key must also stop the messages that wait in an outbox.
   Level: system.
 
@@ -961,7 +961,7 @@ Requirement REQ-142 [event]:
 ## Security testing
 
 Requirement REQ-150 [ubiquitous]:
-  mqmail shall pass a coverage fuzzer with sanitizers for each parser of input from another party.
+  mqpost shall pass a coverage fuzzer with sanitizers for each parser of input from another party.
   Because a message, an envelope, a signature, a module, and an address come from parties that the owner does not control. The sanitizers are AddressSanitizer and UndefinedBehaviorSanitizer.
   Level: system.
 
@@ -973,30 +973,30 @@ Requirement REQ-150 [ubiquitous]:
     Expect no leak.
 
 Requirement REQ-151 [ubiquitous]:
-  The source of mqmail shall give no finding of the static analyzers of gcc and clang.
+  The source of mqpost shall give no finding of the static analyzers of gcc and clang.
   Because a static analyzer finds errors of memory and of files that a test does not reach.
   Level: system.
 
   Verify V-151 static-analysis:
-    Given the source of mqmail, not the vendored code.
+    Given the source of mqpost, not the vendored code.
     When gcc -fanalyzer and clang --analyze read each file.
     Expect no warning, or a warning that the file marks as false with its reason.
 
 Requirement REQ-152 [ubiquitous]:
-  The default build of mqmail shall use the hardening options of the compiler and of the linker.
+  The default build of mqpost shall use the hardening options of the compiler and of the linker.
   Because a stack protector, a check of buffer sizes, and a read-only relocation table stop some attacks on a memory error.
   Level: system.
 
   Verify V-152 hardened-build:
-    Given the default build of mqmail.
-    When a test reads the command mqmail.
+    Given the default build of mqpost.
+    When a test reads the command mqpost.
     Expect a stack protector in the command.
     Expect FORTIFY_SOURCE in the command.
     Expect full RELRO in the command.
     Expect a position-independent executable.
 
 Requirement REQ-153 [ubiquitous]:
-  mqmail shall accept an envelope with a signature of up to 131072 bytes.
+  mqpost shall accept an envelope with a signature of up to 131072 bytes.
   Because the largest post-quantum signature in base64, in a hybrid, is more than 64 KiB.
   Level: system.
 

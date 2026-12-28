@@ -1,4 +1,4 @@
-# mqmail
+# mqpost
 
 Mailboxes and message queues for functions, in POSIX C.
 
@@ -18,9 +18,9 @@ Mailboxes and message queues for functions, in POSIX C.
   restart.
 
 ```
-echo hello | mqmail send mq://local/notes
-m=$(mqmail take notes) && mqmail body "$m" && mqmail finish "$m"
-printf '2\n3\n' | mqmail send mq://local/math/add/2 --reply-to mq://local/me
+echo hello | mqpost send mq://local/notes
+m=$(mqpost take notes) && mqpost body "$m" && mqpost finish "$m"
+printf '2\n3\n' | mqpost send mq://local/math/add/2 --reply-to mq://local/me
 ```
 
 **Status:** the mailbox core works: send, take, finish, return, leases,
@@ -32,29 +32,29 @@ dispatcher needs a WASI runtime (`iwasm`).
 ```
 # on laptop: ROOT/hosts.conf
 local = laptop
-far = ssh -T -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example mqmail receive
-key = ed25519:...      # may sign messages that leave (mqmail keygen)
+far = ssh -T -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example mqpost receive
+key = ed25519:...      # may sign messages that leave (mqpost keygen)
 # on far: ~mq/.ssh/authorized_keys
-restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...
+restrict,command="mqpost receive --peer laptop" ssh-ed25519 AAAA...
 
-echo hi | mqmail send mq://far/notes --from mq://local/me
-mqmail courier --once        # or run it as a service
+echo hi | mqpost send mq://far/notes --from mq://local/me
+mqpost courier --once        # or run it as a service
 ```
 
 ```
-pub=$(mqmail keygen ~/.mqmail.key)        # on the sender
-printf 'signatures=yes\nkey=%s\n' "$pub" > ~/.local/share/mqmail/inbox/box.conf
-echo hi | mqmail sign ~/.mqmail.key | mqmail send --raw mq://local/inbox
+pub=$(mqpost keygen ~/.mqpost.key)        # on the sender
+printf 'signatures=yes\nkey=%s\n' "$pub" > ~/.local/share/mqpost/inbox/box.conf
+echo hi | mqpost sign ~/.mqpost.key | mqpost send --raw mq://local/inbox
 ```
 
-Run `mqmail clean BOX --older-than 604800` from cron to keep `done/` small. `make test` runs the tests (TAP); see `spec/`.
+Run `mqpost clean BOX --older-than 604800` from cron to keep `done/` small. `make test` runs the tests (TAP); see `spec/`.
 
-mqmail needs a local file system: `rename` on NFS is not atomic.
+mqpost needs a local file system: `rename` on NFS is not atomic.
 
 - `doc/plan.md` — what is next, and the tests that need a second machine
-- `doc/mqmail.1` — the man page (`man -l doc/mqmail.1`); `make install`
-  installs it with the command, the library, and `mqmail.h`
+- `doc/mqpost.1` — the man page (`man -l doc/mqpost.1`); `make install`
+  installs it with the command, the library, and `mqpost.h`
 - `spec/requirements.req` — requirements and tests (BluePrint format)
 - `spec/design.md` — the design and its decisions
 - `spec/risks.md` — the risks and their mitigations
-- `include/mqmail.h` — the draft C API
+- `include/mqpost.h` — the draft C API

@@ -1,4 +1,4 @@
-/* mqmail: addresses (REQ-040, REQ-042).
+/* mqpost: addresses (REQ-040, REQ-042).
  *
  *   mq://HOST/MAILBOX
  *   mq://HOST/SERVICE/FUNCTION/ARITY

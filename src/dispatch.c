@@ -1,4 +1,4 @@
-/* mqmail: the dispatcher (spec/design.md, "Functions and the dispatcher").
+/* mqpost: the dispatcher (spec/design.md, "Functions and the dispatcher").
  *
  * The mailbox ROOT/SERVICE.FUNCTION.ARITY belongs to the module
  * ROOT/functions/SERVICE/FUNCTION.wasm. For each message, the dispatcher
@@ -14,7 +14,7 @@
  *
  * Supervision: failures of 3 different messages in 60 s open the breaker
  * of the function; after its cooldown, one message decides; each change
- * sends a message to the mailbox "mqmail" (REQ-124 to REQ-127).
+ * sends a message to the mailbox "mqpost" (REQ-124 to REQ-127).
  */
 #include <dirent.h>
 #include <errno.h>
@@ -237,7 +237,7 @@ static int limited_module(const char *module, const char *dir, const char *funct
     rc = mq__wasm_limit(in, len, pages, &out, &outlen);
     free(in);
     if (rc != 0) {
-        fprintf(stderr, "mqmail dispatch: %s: %s\n", module,
+        fprintf(stderr, "mqpost dispatch: %s: %s\n", module,
                 rc == -2 ? "the memory can not be limited" : "not a module");
         return -1;
     }
@@ -373,7 +373,7 @@ static int run_module(const char *runtime, const char *root, const fn_entry *f,
         pause_ms(5);
     }
     if (timed_out) {
-        fprintf(stderr, "mqmail dispatch: %s: stopped at its time limit of %ld s\n", f->box, time_limit);
+        fprintf(stderr, "mqpost dispatch: %s: stopped at its time limit of %ld s\n", f->box, time_limit);
         free(result);
         return RUN_TIMEOUT;
     }
@@ -381,11 +381,11 @@ static int run_module(const char *runtime, const char *root, const fn_entry *f,
         /* A person must see why a run failed: the runtime's own stderr
          * goes to /dev/null. */
         if ((long)got >= MAX_RESULT)
-            fprintf(stderr, "mqmail dispatch: %s: the result is 1 MiB or more\n", f->box);
+            fprintf(stderr, "mqpost dispatch: %s: the result is 1 MiB or more\n", f->box);
         else if (status != -1 && WIFSIGNALED(status))
-            fprintf(stderr, "mqmail dispatch: %s: the runtime ended on signal %d\n", f->box, WTERMSIG(status));
+            fprintf(stderr, "mqpost dispatch: %s: the runtime ended on signal %d\n", f->box, WTERMSIG(status));
         else if (status != -1)
-            fprintf(stderr, "mqmail dispatch: %s: the run exited with %d\n", f->box, WEXITSTATUS(status));
+            fprintf(stderr, "mqpost dispatch: %s: the run exited with %d\n", f->box, WEXITSTATUS(status));
         free(result);
         return RUN_FAIL;
     }
@@ -409,17 +409,17 @@ static void reply(const char *root, const fn_entry *f, const char *path,
     if (mq_header(path, "Message-ID", id, sizeof id) != MQ_OK)
         id[0] = '\0';
     if (mq_open_address(root, to, 0, &dst) != MQ_OK) {
-        fprintf(stderr, "mqmail dispatch: %s: can not reply to %s\n", f->box, to);
+        fprintf(stderr, "mqpost dispatch: %s: can not reply to %s\n", f->box, to);
         return;
     }
     snprintf(from, sizeof from, "mq://local/%s/%s/%d", f->service, f->function, f->arity);
     memset(&h, 0, sizeof h);
     h.from = from;
     h.to = to;
-    h.type = "mqmail.reply";
+    h.type = "mqpost.reply";
     h.in_reply_to = id[0] ? id : NULL;
     if (mq_send(dst, &h, result, len, NULL, 0) != MQ_OK)
-        fprintf(stderr, "mqmail dispatch: %s: the reply to %s failed\n", f->box, to);
+        fprintf(stderr, "mqpost dispatch: %s: the reply to %s failed\n", f->box, to);
     mq_close(dst);
 }
 
@@ -480,7 +480,7 @@ static long wall_now(void)
     return (long)ts.tv_sec;
 }
 
-/* A notice to the mailbox mqmail, for a person. */
+/* A notice to the mailbox mqpost, for a person. */
 static void notify(const char *root, const char *service, const char *function, int arity,
                    const char *state, long cooldown)
 {
@@ -488,11 +488,11 @@ static void notify(const char *root, const char *service, const char *function, 
     mq_headers h;
     mq_box *b;
 
-    if (mq_open(root, "mqmail", 0, &b) != MQ_OK)
+    if (mq_open(root, "mqpost", 0, &b) != MQ_OK)
         return;
     memset(&h, 0, sizeof h);
-    h.from = "mq://local/mqmail";
-    h.type = "mqmail.breaker";
+    h.from = "mq://local/mqpost";
+    h.type = "mqpost.breaker";
     if (cooldown > 0)
         snprintf(body, sizeof body, "function: mq://local/%s/%s/%d\nbreaker: %s\ncooldown: %ld\n",
                  service, function, arity, state, cooldown);
@@ -675,7 +675,7 @@ int mq_dispatch(const char *root, const char *runtime, int jobs, int once)
                     fns[i].worker = 0;
                     running--;
                     if (WIFEXITED(status) && WEXITSTATUS(status) == EXIT_OPEN)
-                        fprintf(stderr, "mqmail dispatch: %s: the breaker is open\n", fns[i].box);
+                        fprintf(stderr, "mqpost dispatch: %s: the breaker is open\n", fns[i].box);
                 }
         }
         if (stopping)

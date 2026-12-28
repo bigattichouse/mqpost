@@ -1,11 +1,11 @@
-/* mqmail: declarations shared by the files of the library, and the hooks
+/* mqpost: declarations shared by the files of the library, and the hooks
  * that the tests use. Not part of the public API. */
-#ifndef MQMAIL_INTERNAL_H
-#define MQMAIL_INTERNAL_H
+#ifndef MQPOST_INTERNAL_H
+#define MQPOST_INTERNAL_H
 
 #include <stddef.h>
 #include <time.h>
-#include "mqmail.h"
+#include "mqpost.h"
 
 #define MQ_MAX_LINE     998             /* RFC 5322 (REQ-084) */
 #define MQ_MAX_SIG       131072         /* a signature file (REQ-116, REQ-153): SLH-DSA-256f
@@ -41,7 +41,7 @@ typedef struct {
  * MQ_EREFUSED. It reads no byte outside buf[0..len) (REQ-086). */
 int mq__parse(const char *buf, size_t len, mq_msg *out);
 
-/* An envelope (REQ-118, REQ-119): "mqmail-envelope 1 MLEN SLEN\n", MLEN
+/* An envelope (REQ-118, REQ-119): "mqpost-envelope 1 MLEN SLEN\n", MLEN
  * bytes of message, SLEN bytes of signature, and no more. 1 and the two
  * parts; 0: buf is not an envelope (a plain message); MQ_EREFUSED: an
  * envelope with lengths that do not agree. Reads only buf[0..len). */
@@ -73,7 +73,7 @@ size_t mq__count_ready(mq_box *box);   /* > 0: a take can give a message now */
 int mq__ready(mq_box *box, long *wait_ms);  /* 1: a message of new/ is ready */
 
 /* A copy of a WebAssembly module whose memories have a maximum of no more
- * than max_pages (64 KiB each; REQ-093). 0; -1: not a module that mqmail
+ * than max_pages (64 KiB each; REQ-093). 0; -1: not a module that mqpost
  * can read; -2: it can not be limited (an imported or 64-bit memory, or a
  * minimum over the limit). The caller frees *out. */
 int mq__wasm_limit(const unsigned char *in, size_t len, unsigned long max_pages,
@@ -94,7 +94,7 @@ long mq__days_from_civil(long y, long m, long d);
 void mq__id_name(const char *id, size_t len, char out[65]);
 
 /* For dispatch.c. */
-int mq__durable_root(char *out, size_t outlen);  /* $MQMAIL_ROOT, else ~/.local/share/mqmail */
+int mq__durable_root(char *out, size_t outlen);  /* $MQPOST_ROOT, else ~/.local/share/mqpost */
 long mq__time_limit(const mq_box *box);
 long mq__memory_limit(const mq_box *box);
 long mq__cooldown(const mq_box *box);

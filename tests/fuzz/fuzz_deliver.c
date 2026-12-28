@@ -31,7 +31,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
 
     if (root[0] == '\0') {
         const char *t = getenv("TMPDIR");
-        snprintf(root, sizeof root, "%s/mqmail-fuzz-XXXXXX", t && *t ? t : "/tmp");
+        snprintf(root, sizeof root, "%s/mqpost-fuzz-XXXXXX", t && *t ? t : "/tmp");
         if (mkdtemp(root) == NULL)
             abort();
     }

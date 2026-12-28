@@ -1,11 +1,11 @@
-/* mqmail: the courier (REQ-101 to REQ-104; spec/design.md, "Courier as
+/* mqpost: the courier (REQ-101 to REQ-104; spec/design.md, "Courier as
  * built").
  *
  * For each outbox ROOT/out.HOST, the transport of HOST in ROOT/hosts.conf
  * gets each message, one at a time and in order, on its standard input:
  *
  *   # ROOT/hosts.conf
- *   far = ssh -T -o BatchMode=yes mq@far.example mqmail receive
+ *   far = ssh -T -o BatchMode=yes mq@far.example mqpost receive
  *
  * The command is split at blanks and run with no shell, with the
  * environment of the courier (ssh needs it). Its exit code decides: 0
@@ -150,7 +150,7 @@ static int run_outbox(const char *root, const char *box_name, const char *host)
     int done = 0;
 
     if (transport_of(root, host, line, sizeof line, argv) != 0) {
-        fprintf(stderr, "mqmail courier: %s: no transport in hosts.conf\n", host);
+        fprintf(stderr, "mqpost courier: %s: no transport in hosts.conf\n", host);
         return 0;
     }
     if (mq_open(root, box_name, MQ_EXISTING, &box) != MQ_OK)

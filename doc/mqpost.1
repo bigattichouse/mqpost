@@ -1,8 +1,8 @@
-.TH MQMAIL 1 2026-12-28 "mqmail 0.1.0" "User Commands"
+.TH MQPOST 1 2026-12-28 "mqpost 0.1.0" "User Commands"
 .SH NAME
-mqmail \- mailboxes and message queues for functions
+mqpost \- mailboxes and message queues for functions
 .SH SYNOPSIS
-.B mqmail send
+.B mqpost send
 .I ADDRESS
 .RB [ \-\-type
 .IR T ]
@@ -18,23 +18,23 @@ mqmail \- mailboxes and message queues for functions
 .RB [ \-\-raw ]
 .RI < body
 .br
-.B mqmail take
+.B mqpost take
 .I BOX
 .RB [ \-\-ephemeral ]
 .br
-.B mqmail watch
+.B mqpost watch
 .I BOX
 .RB [ \-\-timeout
 .IR SECS ]
 .RB [ \-\-ephemeral ]
 .br
-.B mqmail finish
+.B mqpost finish
 .I PATH
 |
 .B return
 .I PATH
 .br
-.B mqmail count
+.B mqpost count
 .I BOX
 |
 .B ls
@@ -45,7 +45,7 @@ mqmail \- mailboxes and message queues for functions
 .B \-\-older\-than
 .I SECS
 .br
-.B mqmail show
+.B mqpost show
 .I PATH
 |
 .B header
@@ -54,14 +54,14 @@ mqmail \- mailboxes and message queues for functions
 .B body
 .I PATH
 .br
-.B mqmail dispatch
+.B mqpost dispatch
 .RB [ \-j
 .IR N ]
 .RB [ \-\-once ]
 .RB [ \-\-runtime
 .IR PATH ]
 .br
-.B mqmail courier
+.B mqpost courier
 .RI [ HOST ]
 .RB [ \-\-once ]
 |
@@ -73,7 +73,7 @@ mqmail \- mailboxes and message queues for functions
 .B resume
 .I ADDRESS
 .br
-.B mqmail keygen
+.B mqpost keygen
 .I FILE
 |
 .B pubkey
@@ -120,7 +120,7 @@ A signature is not in the message: it is the file
 of the mailbox (HASH: the BLAKE2b-256 of the message file), and between
 hosts the message and its signature go in one envelope, read by length:
 .nf
-mqmail\-envelope 1 MLEN SLEN
+mqpost\-envelope 1 MLEN SLEN
 <MLEN bytes of message><SLEN bytes of signature>
 .fi
 .PP
@@ -138,7 +138,7 @@ A message to another
 waits in the outbox
 .BI out. HOST
 until
-.B mqmail courier
+.B mqpost courier
 moves it.
 The names of this machine are
 .BR local ,
@@ -222,7 +222,7 @@ with a WASI runtime
 or
 .BR \-\-runtime ,
 or
-.BR $MQMAIL_RUNTIME )
+.BR $MQPOST_RUNTIME )
 as
 .IB RUNTIME " \-\-dir=" ROOT /data/ S " " MODULE " " ARG ...
 with no environment.
@@ -237,12 +237,12 @@ Three failures in a row in 60 s open the breaker of the function (with
 of three different messages): it runs no message for its cooldown (10 s,
 two times longer each time, up to 600 s), and then one message decides.
 Each change sends a message to the mailbox
-.BR mqmail ;
-.B mqmail resume
+.BR mqpost ;
+.B mqpost resume
 .I ADDRESS
 closes it by hand.
 Run the dispatcher under the supervisor of the system; see
-.IR doc/mqmail-dispatch.service .
+.IR doc/mqpost-dispatch.service .
 Up to
 .I N
 functions run at the same time (default 4).
@@ -273,7 +273,7 @@ of another host or of an outbox, and a
 of this host, are refused.
 Use it as the forced command of the SSH key of a peer:
 .nf
-restrict,command="mqmail receive \-\-peer laptop" ssh\-ed25519 AAAA...
+restrict,command="mqpost receive \-\-peer laptop" ssh\-ed25519 AAAA...
 .fi
 .TP
 .B resume
@@ -357,7 +357,7 @@ For a function: the first cooldown of its breaker (default 10).
 .SH HOSTS.CONF
 .nf
 local = far far.example.com
-laptop = ssh \-T \-o BatchMode=yes \-o KexAlgorithms=mlkem768x25519\-sha256,sntrup761x25519\-sha512@openssh.com mq@laptop.example mqmail receive
+laptop = ssh \-T \-o BatchMode=yes \-o KexAlgorithms=mlkem768x25519\-sha256,sntrup761x25519\-sha512@openssh.com mq@laptop.example mqpost receive
 key = ed25519:BASE64
 .fi
 Each
@@ -376,17 +376,17 @@ of the receiver, so that a link never falls back to a classical one
 (see SECURITY.md).
 .SH ENVIRONMENT
 .TP
-.B MQMAIL_ROOT
+.B MQPOST_ROOT
 The root of the durable mailboxes (default
-.IR ~/.local/share/mqmail ).
+.IR ~/.local/share/mqpost ).
 .TP
 .B TMPDIR
 The ephemeral mailboxes are in
-.IB $TMPDIR /mqmail\- UID
+.IB $TMPDIR /mqpost\- UID
 (default
 .IR /tmp ).
 .TP
-.B MQMAIL_RUNTIME
+.B MQPOST_RUNTIME
 The WASI runtime of
 .BR dispatch .
 .SH EXIT STATUS
@@ -395,17 +395,17 @@ signature), 4 unsafe (a link, a wrong owner or mode), 5 busy (a limit,
 the disk reserve, a quota: try again later).
 .SH EXAMPLES
 .nf
-echo hello | mqmail send mq://local/notes
-m=$(mqmail take notes) && mqmail body "$m" && mqmail finish "$m"
-printf '2\\n3\\n' | mqmail send mq://local/math/add/2 \\
+echo hello | mqpost send mq://local/notes
+m=$(mqpost take notes) && mqpost body "$m" && mqpost finish "$m"
+printf '2\\n3\\n' | mqpost send mq://local/math/add/2 \\
     \-\-reply\-to mq://local/me
-mqmail clean notes \-\-older\-than 604800
+mqpost clean notes \-\-older\-than 604800
 .fi
 .SH NOTES
 Use a local file system:
 .BR rename (2)
 is not atomic on NFS.
 The library
-.B libmqmail
+.B libmqpost
 has each operation as a C function; see
-.IR mqmail.h .
+.IR mqpost.h .

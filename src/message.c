@@ -1,4 +1,4 @@
-/* mqmail: the message format (spec/design.md, "Messages").
+/* mqpost: the message format (spec/design.md, "Messages").
  *
  * Headers, one per line ("Name: value"), an empty line, and a body. Lines
  * end in LF. The header set is closed (REQ-014); there are no folded
@@ -122,7 +122,7 @@ static int env_number(const char *buf, size_t len, size_t *pos, char stop, size_
 int mq__envelope(const char *buf, size_t len, const char **msg, size_t *mlen,
                  const char **sig, size_t *slen)
 {
-    static const char magic[] = "mqmail-envelope 1 ";
+    static const char magic[] = "mqpost-envelope 1 ";
     size_t pos = sizeof magic - 1, m, s;
 
     if (len < sizeof magic - 1 || memcmp(buf, magic, sizeof magic - 1) != 0)

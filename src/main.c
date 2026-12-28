@@ -1,6 +1,6 @@
-/* mqmail: the command (spec/design.md, "The command and the library").
+/* mqpost: the command (spec/design.md, "The command and the library").
  *
- * A thin layer over libmqmail (REQ-070). Exit codes: 0 done, 1 error,
+ * A thin layer over libmqpost (REQ-070). Exit codes: 0 done, 1 error,
  * 2 usage, 3 refused, 4 unsafe.
  */
 #include <errno.h>
@@ -10,27 +10,27 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include "mqmail.h"
+#include "mqpost.h"
 
 #define MAX_INPUT (64L * 1024 * 1024)
 
-static const char *prog = "mqmail";
+static const char *prog = "mqpost";
 
 static int usage(void)
 {
     fprintf(stderr,
-        "usage: mqmail send ADDRESS [--type T] [--from A] [--reply-to A]\n"
+        "usage: mqpost send ADDRESS [--type T] [--from A] [--reply-to A]\n"
         "                   [--in-reply-to ID] [--expires SECS] [--ephemeral] [--raw] < body\n"
-        "       mqmail take BOX [--ephemeral]\n"
-        "       mqmail watch BOX [--timeout SECS] [--ephemeral]\n"
-        "       mqmail clean BOX --older-than SECS [--ephemeral]\n"
-        "       mqmail finish PATH | return PATH\n"
-        "       mqmail count BOX [--ephemeral] | ls BOX [--ephemeral]\n"
-        "       mqmail --version\n"
-        "       mqmail show PATH | header PATH NAME | body PATH\n"
-        "       mqmail dispatch [-j N] [--once] [--runtime PATH] | resume ADDRESS\n"
-        "       mqmail keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n"
-        "       mqmail courier [HOST] [--once] | receive [--peer NAME] < message\n");
+        "       mqpost take BOX [--ephemeral]\n"
+        "       mqpost watch BOX [--timeout SECS] [--ephemeral]\n"
+        "       mqpost clean BOX --older-than SECS [--ephemeral]\n"
+        "       mqpost finish PATH | return PATH\n"
+        "       mqpost count BOX [--ephemeral] | ls BOX [--ephemeral]\n"
+        "       mqpost --version\n"
+        "       mqpost show PATH | header PATH NAME | body PATH\n"
+        "       mqpost dispatch [-j N] [--once] [--runtime PATH] | resume ADDRESS\n"
+        "       mqpost keygen SECRETFILE | pubkey SECRETFILE | sign SECRETFILE < message\n"
+        "       mqpost courier [HOST] [--once] | receive [--peer NAME] < message\n");
     return 2;
 }
 
@@ -251,7 +251,7 @@ static int box_cmd(const char *cmd, int argc, char **argv)
             printf("%s\n", path);
     } else if (strcmp(cmd, "watch") == 0) {
         /* Wait, then print the path of the oldest message in new/. It is
-         * not claimed: `mqmail take` claims it. */
+         * not claimed: `mqpost take` claims it. */
         rc = mq_watch(box, secs < 0 ? -1 : (int)(secs * 1000));
         if (rc == MQ_OK && (rc = mq_peek(box, path, sizeof path)) == MQ_OK)
             printf("%s\n", path);
@@ -392,7 +392,7 @@ static int cmd_keys(const char *cmd, int argc, char **argv)
 
 static int cmd_dispatch(int argc, char **argv)
 {
-    const char *runtime = getenv("MQMAIL_RUNTIME");
+    const char *runtime = getenv("MQPOST_RUNTIME");
     int i, jobs = 4, once = 0;
 
     for (i = 0; i < argc; i++) {
@@ -430,7 +430,7 @@ static int cmd_courier(int argc, char **argv)
 }
 
 /* The other side of a transport: one whole message on stdin. A forced
- * command in authorized_keys runs it: restrict,command="mqmail receive
+ * command in authorized_keys runs it: restrict,command="mqpost receive
  * --peer NAME" (spec/design.md, "Courier as built"). */
 static int cmd_receive(int argc, char **argv)
 {
@@ -482,7 +482,7 @@ int main(int argc, char **argv)
     if (strcmp(cmd, "keygen") == 0 || strcmp(cmd, "pubkey") == 0 || strcmp(cmd, "sign") == 0)
         return cmd_keys(cmd, argc, argv);
     if (strcmp(cmd, "--version") == 0 || strcmp(cmd, "version") == 0) {
-        printf("mqmail %s\n", MQMAIL_VERSION);
+        printf("mqpost %s\n", MQPOST_VERSION);
         return 0;
     }
     if (strcmp(cmd, "take") == 0 || strcmp(cmd, "count") == 0 || strcmp(cmd, "ls") == 0 ||

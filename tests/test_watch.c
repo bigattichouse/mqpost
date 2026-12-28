@@ -4,7 +4,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include "tap.h"
-#include "mqmail.h"
+#include "mqpost.h"
 
 #ifdef MQ_POLL_ONLY
 #define LIMIT_MS 2000

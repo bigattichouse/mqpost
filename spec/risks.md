@@ -1,6 +1,6 @@
-# mqmail — risks
+# mqpost — risks
 
-Each risk: what can go wrong, what it does, how mqmail stops it, and the
+Each risk: what can go wrong, what it does, how mqpost stops it, and the
 requirement that tests the mitigation (`requirements.req`). A risk with no
 requirement is accepted, and says why. Review this list with each change
 to the design.
@@ -28,10 +28,10 @@ See also `spec/threat-model.md` (STRIDE at each trust boundary).
 | A message vanishes | The sender waits for ever | Every failure ends in `dead/` and a bounce; nothing is deleted without `done/` or `dead/` | REQ-025, REQ-026 |
 | A flood of messages | The disk fills | A message limit, a size limit, a byte limit, and a disk reserve per mailbox; "busy" so senders wait | REQ-013, REQ-089, REQ-130 to REQ-132 |
 | One sender floods a shared mailbox | Other senders can not deliver | A quota per sender (key id or peer) | REQ-133 |
-| Bounces to false sender addresses (backscatter) | mqmail sends spam to third parties | Bounces to another host only for a good signature; a received From of this host is refused; bounces count in quotas | REQ-134, REQ-107 |
+| Bounces to false sender addresses (backscatter) | mqpost sends spam to third parties | Bounces to another host only for a good signature; a received From of this host is refused; bounces count in quotas | REQ-134, REQ-107 |
 | The disk fills during a send | A part of a message | The part in `tmp/` is removed; the send fails | REQ-088 |
 | A duplicate is found only while `done/` keeps its ID | A copy after a clean is delivered again | The ID index is removed with the old messages; handlers are idempotent where they can be | REQ-082 |
-| `done/` grows without end | The disk fills slowly | `mqmail clean --older-than`; **accepted** for now: the owner runs it (a cron line in the README) | — |
+| `done/` grows without end | The disk fills slowly | `mqpost clean --older-than`; **accepted** for now: the owner runs it (a cron line in the README) | — |
 
 ## Parsing and memory safety
 
@@ -54,7 +54,7 @@ See also `spec/threat-model.md` (STRIDE at each trust boundary).
 | A send by the name `S.F.N` in place of the address | A function gets the wrong number of arguments | The arity comes from the name too | REQ-097 |
 | A symbolic link in a mailbox | Messages go where an attacker chose | Links are refused | REQ-060 |
 | A link swapped in between a check and an open (TOCTOU) | The same | `openat` relative to the mailbox folder, `O_NOFOLLOW` | REQ-091 |
-| Another user makes `$TMPDIR/mqmail-UID` first | Ephemeral messages readable or redirected by that user | Owner and mode checked; refused otherwise | REQ-092 |
+| Another user makes `$TMPDIR/mqpost-UID` first | Ephemeral messages readable or redirected by that user | Owner and mode checked; refused otherwise | REQ-092 |
 | Other users read the mailboxes | Private messages leak | Folders 0700, files 0600 | REQ-002 |
 | A network file system (NFS) | `rename` is not atomic, names collide | **Accepted:** local file systems only; documented in the README | — |
 
@@ -66,7 +66,7 @@ See also `spec/threat-model.md` (STRIDE at each trust boundary).
 | A function asks for much memory | The machine runs out | The memory maximum of the module is set to the limit of the function | REQ-093 |
 | A function writes a very large result | The dispatcher uses much memory | A result of 1 MiB or more is a failure | design.md, As built |
 | A function reads other data | Data of another service leaks | One data folder per service, no sockets, no environment | REQ-052 |
-| A function fails for each message | A loop of failures | A breaker: a cooldown that doubles, one try after it, a message to the `mqmail` mailbox | REQ-124 to REQ-127 |
+| A function fails for each message | A loop of failures | A breaker: a cooldown that doubles, one try after it, a message to the `mqpost` mailbox | REQ-124 to REQ-127 |
 | One message fails each time | It holds the queue and uses the dispatcher | A backoff that doubles, then the try limit and `dead/` | REQ-120 to REQ-123, REQ-025 |
 | A bug in the WASI runtime | Escape from the sandbox | **Accepted, with care:** a maintained runtime (WAMR), one process per message, the runtime's own limits; update it | — |
 
@@ -75,9 +75,9 @@ See also `spec/threat-model.md` (STRIDE at each trust boundary).
 | Risk | Effect | Mitigation | Requirement |
 |---|---|---|---|
 | A false sender | An action from an attacker | Ed25519 signatures, listed keys only, checked before `new/` and again at a take | REQ-061, REQ-113 |
-| A peer uses its SSH key for more than delivery | A shell on the receiver | `restrict,command="mqmail receive --peer NAME"` in authorized_keys | design.md, Courier |
+| A peer uses its SSH key for more than delivery | A shell on the receiver | `restrict,command="mqpost receive --peer NAME"` in authorized_keys | design.md, Courier |
 | A message with a bad or false signature leaves the machine | Work and trust lost on the other host; a forger uses this host | The outbox checks each signature with its keys, at the send and at the take; no key: refused | REQ-140 to REQ-142 |
-| A receiver passes messages on to other hosts (relay) | mqmail is used to attack third parties | `receive` refuses a To of another host or of an outbox | REQ-106 |
+| A receiver passes messages on to other hosts (relay) | mqpost is used to attack third parties | `receive` refuses a To of another host or of an outbox | REQ-106 |
 | A host is off for a long time | The outbox fills the disk | The limits of the outbox, and `max_age` 5 days, then `dead/` | REQ-100, REQ-083 |
 | A recorded transport is decrypted later (quantum) | Messages leak | SSH with the hybrid PQ key exchange (OpenSSH 9.0 or later) | design.md, Courier |
 | Ed25519 breaks (quantum) | Signed false messages | The algorithm is in each signature, and a signature file holds a large post-quantum one; the hybrid `ed25519+mldsa65` is planned (design.md) | REQ-110, REQ-116 |

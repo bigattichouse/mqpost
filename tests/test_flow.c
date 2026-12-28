@@ -4,7 +4,7 @@
 #include <fcntl.h>
 #include <time.h>
 #include "tap.h"
-#include "mqmail.h"
+#include "mqpost.h"
 #include "internal.h"
 
 static char *root;
@@ -130,7 +130,7 @@ static void test_expiry(void)
     rc = rc == MQ_OK ? mq_take(b, path, sizeof path) : rc;
     ok(rc == MQ_EMPTY && count_in(root, "inbox", "dead") == 1,
        "V-026 expiry-bounce: the old message is not given, and is in dead");
-    ok(one_message("sender", "new", bounce, sizeof bounce) && header_is(bounce, "Type", "mqmail.bounce"),
+    ok(one_message("sender", "new", bounce, sizeof bounce) && header_is(bounce, "Type", "mqpost.bounce"),
        "V-026 expiry-bounce: a bounce in the mailbox of the sender");
     ok(header_is(bounce, "In-Reply-To", id),
        "V-026 expiry-bounce: the Message-ID of the old message in In-Reply-To");
@@ -150,7 +150,7 @@ static void test_expiry(void)
     ok(count_in(root, "replies", "new") == 1, "bounce: to Reply-To when the message has one");
     memset(&h, 0, sizeof h);
     h.from = "mq://local/sender";
-    h.type = "mqmail.bounce";
+    h.type = "mqpost.bounce";
     h.expires_in = 1;
     mq_send(b, &h, "a bounce\n", 9, NULL, 0);
     fake_now.tv_sec += 2;

@@ -1,4 +1,4 @@
-/* mqmail: mailboxes and message queues for functions (spec/design.md).
+/* mqpost: mailboxes and message queues for functions (spec/design.md).
  *
  * A draft of the C API: the declarations the requirements need. Each
  * function returns MQ_OK (0) or a negative MQ_E* code; the command maps
@@ -8,12 +8,12 @@
  * message names for each process; use mailboxes from one thread, or one
  * process for each sender (processes are safe: REQ-011, REQ-021).
  */
-#ifndef MQMAIL_H
-#define MQMAIL_H
+#ifndef MQPOST_H
+#define MQPOST_H
 
 #include <stddef.h>
 
-#define MQMAIL_VERSION "0.1.0"
+#define MQPOST_VERSION "0.1.0"
 
 enum {
     MQ_OK = 0,
@@ -26,7 +26,7 @@ enum {
 
 /* Flags for mq_open and mq_send. */
 enum {
-    MQ_EPHEMERAL = 1 << 0,   /* $TMPDIR/mqmail-UID/, not fsynced */
+    MQ_EPHEMERAL = 1 << 0,   /* $TMPDIR/mqpost-UID/, not fsynced */
     MQ_EXISTING = 1 << 1     /* mq_open: do not make the mailbox (ENOENT) */
 };
 
@@ -66,8 +66,8 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
             char *id, size_t idlen);
 
 /* Deliver a whole message (headers, an empty line, a body), as a courier
- * or `mqmail send --raw` gives it. The parser checks it (REQ-014, REQ-084,
- * REQ-085); mqmail adds Date and Message-ID when they are missing. The
+ * or `mqpost send --raw` gives it. The parser checks it (REQ-014, REQ-084,
+ * REQ-085); mqpost adds Date and Message-ID when they are missing. The
  * Message-ID of the message goes into id. */
 int mq_deliver(mq_box *box, const void *msg, size_t len, char *id, size_t idlen);
 
@@ -82,7 +82,7 @@ int mq_return(mq_box *box, const char *path);   /* try count + 1; dead/ over the
  * timeout_ms passes (-1: no limit). MQ_OK, or MQ_EMPTY at the timeout. */
 int mq_watch(mq_box *box, int timeout_ms);
 
-/* The path of the oldest message in new/, without a claim (for `mqmail
+/* The path of the oldest message in new/, without a claim (for `mqpost
  * watch`). MQ_EMPTY when there is none. */
 int mq_peek(mq_box *box, char *path, size_t pathlen);
 

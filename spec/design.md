@@ -1,6 +1,6 @@
-# mqmail — design
+# mqpost — design
 
-The requirements are in `requirements.req`. This document says how mqmail
+The requirements are in `requirements.req`. This document says how mqpost
 meets them, and why. Decisions that are open are marked **Open**.
 
 ## The idea
@@ -22,14 +22,14 @@ and a crash loses nothing that was written.
 ## On disk
 
 ```
-ROOT/                                  $MQMAIL_ROOT, else ~/.local/share/mqmail
+ROOT/                                  $MQPOST_ROOT, else ~/.local/share/mqpost
   notes/                               a mailbox (mode 0700)
     box.conf                           optional: limits and policy (below)
     tmp/   new/   cur/   done/   dead/
   notes.add.2/                         the mailbox of the function notes/add/2
   functions/notes/add.wasm             the module of that function
   data/notes/                          the data folder of the service notes
-$TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
+$TMPDIR/mqpost-UID/                     the root of the ephemeral mailboxes
 ```
 
 - **Send:** write `tmp/NAME`, `fsync` it (durable mailboxes), `rename` into
@@ -48,15 +48,15 @@ $TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
   than the lease can see its message given to another receiver
   (at-least-once; REQ-082).
 - **Finish:** `rename` from `cur/` into `done/` (REQ-022). `done/` is the
-  log; a cleaner (`mqmail clean --older-than`) removes old entries.
+  log; a cleaner (`mqpost clean --older-than`) removes old entries.
 - **Return:** `rename` from `cur/` back into `new/` with the try count one
   higher (REQ-024); over the try limit, into `dead/` (REQ-025).
 
 ### Decisions for the core (2026-12-27)
 
-- **A whole message as given:** `mq_deliver()` and `mqmail send --raw`
+- **A whole message as given:** `mq_deliver()` and `mqpost send --raw`
   take headers and a body, for a courier and for the tests of the parser
-  (REQ-014, REQ-084, REQ-085). mqmail adds `Date:` and `Message-ID:` when
+  (REQ-014, REQ-084, REQ-085). mqpost adds `Date:` and `Message-ID:` when
   they are missing, and keeps them when they are there.
 - **The size limit** (REQ-013) counts the whole file, headers and body.
 - **A take from an empty mailbox** prints nothing and exits 0, as above.
@@ -65,19 +65,19 @@ $TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
 - **`signatures=yes`** makes `mq_open` fail (`ENOTSUP`) until REQ-061 is
   built, so a mailbox is never less safe than its box.conf says.
 - **Watch** prints the path in `new/` of the oldest message and does not
-  claim it; `mqmail take` claims it. `mq_peek()` is the same in C.
+  claim it; `mqpost take` claims it. `mq_peek()` is the same in C.
 - **Functions:** `mq_open_address()` opens the mailbox of an address. For
   a function, each send has exactly ARITY argument lines (else refused),
-  and mqmail adds `Args:`. `mq_deliver()` checks `Args:`, the arity, and
+  and mqpost adds `Args:`. `mq_deliver()` checks `Args:`, the arity, and
   the lines of the body. `Date:` and `Expires:` must parse as dates.
-- **Checks at a take:** after the rename into `cur/`, mqmail reads the
+- **Checks at a take:** after the rename into `cur/`, mqpost reads the
   headers. A Message-ID already in `done/` is finished with no delivery
   (REQ-082); a message past `Expires:` (REQ-026) or older than `max_age`
   by its `Date:` (REQ-083) goes to `dead/`. Each move to `dead/`, also
   over the try limit, sends a bounce, but never for a bounce.
 - **The ID index:** `mq_finish` appends the Message-ID to
   `done/.id.HASH` (a dot name, so not a message; the full ID decides, so
-  a hash collision never drops a message). `mqmail clean` removes old
+  a hash collision never drops a message). `mqpost clean` removes old
   index files with the old messages, so the duplicate check covers the
   time that `done/` keeps.
 - **Reserved names** (REQ-096): `functions` and `data` are folders of the
@@ -95,17 +95,17 @@ $TMPDIR/mqmail-UID/                     the root of the ephemeral mailboxes
 and SEQ (6) have a fixed width, so a sort of the names is the send order
 (REQ-012); SEQ is a per-process counter, so two messages in one
 microsecond still sort and stay unique (REQ-011). The Message-ID is
-`<SECONDS.MICROS.SEQ.PID.HOST@mqmail>`. A sender never uses a time at or
+`<SECONDS.MICROS.SEQ.PID.HOST@mqpost>`. A sender never uses a time at or
 before the newest name in `new/` and `cur/`, or its own last name: it
 steps one microsecond past it (REQ-090). The try count is in the
 name, so a return is one rename and the file never changes after it is in
 `new/`. (Maildir puts flags after `:2,`; a colon is not portable to every
-filesystem, so mqmail uses `,T=`.)
+filesystem, so mqpost uses `,T=`.)
 
 ### Durable and ephemeral
 
 A durable mailbox lives under ROOT and is fsynced. An ephemeral mailbox
-(`--ephemeral`, `MQ_EPHEMERAL`) lives under `$TMPDIR/mqmail-UID/` (mode
+(`--ephemeral`, `MQ_EPHEMERAL`) lives under `$TMPDIR/mqpost-UID/` (mode
 0700, owned by the user, checked on each open), is not fsynced, and goes
 away when the system clears its temporary directory (REQ-003). The same
 name can't be both: the first create decides, and `box.conf` records it.
@@ -118,7 +118,7 @@ Like mail (RFC 5322 style), with a closed header set (REQ-014):
 From: mq://laptop/notes
 To: mq://local/notes/add/2
 Date: Sun, 27 Dec 2026 18:40:00 +0000
-Message-ID: <1798418400.000123.0001.4211.laptop@mqmail>
+Message-ID: <1798418400.000123.0001.4211.laptop@mqpost>
 In-Reply-To: <...>            (optional: a reply or a bounce)
 Reply-To: mq://laptop/notes   (optional: where the result goes)
 Expires: Sun, 27 Dec 2026 18:45:00 +0000   (optional)
@@ -134,19 +134,19 @@ match the arity of the address, REQ-041). Otherwise the body is free text,
 up to the size limit (REQ-013; default 64 KiB).
 
 **Bounces** (REQ-026): a message past its `Expires:` goes to `dead/`, and a
-message of `Type: mqmail.bounce` goes to the `Reply-To:` (else the `From:`)
+message of `Type: mqpost.bounce` goes to the `Reply-To:` (else the `From:`)
 mailbox with `In-Reply-To:` set. A message never vanishes without a word.
 
 ## Watching
 
-`mqmail watch BOX` and `mq_watch()` wake on a new file in `new/`: inotify
+`mqpost watch BOX` and `mq_watch()` wake on a new file in `new/`: inotify
 on Linux, kqueue on the BSDs and macOS, both behind one interface; with
 neither, a poll every 1 s (REQ-030, REQ-031). The build picks the backend;
 `-DMQ_POLL_ONLY` forces the poll for the portability test (REQ-071).
 
 ## Functions and the dispatcher
 
-`mqmaild` (or `mqmail dispatch`) watches the mailbox of each function in
+`mqpostd` (or `mqpost dispatch`) watches the mailbox of each function in
 `functions/`, takes a message, and runs the module:
 
 - The module is a WASI command (`_start`): the arguments of the message are
@@ -187,7 +187,7 @@ Supervision (as OTP, with a circuit breaker; decisions 2026-12-28):
   dispatcher keeps it. When the cooldown (`cooldown=`, default 10 s) ends,
   one message runs: a success closes the breaker; a failure opens it
   again with two times the cooldown, up to 600 s. Each open and close
-  sends a message to the mailbox `mqmail`. `mqmail resume ADDRESS`
+  sends a message to the mailbox `mqpost`. `mqpost resume ADDRESS`
   removes the file. One bad message alone does not open the breaker: its
   backoff and its try limit stop it.
 - **The dispatcher process** runs under the supervisor of the system
@@ -201,7 +201,7 @@ Supervision (as OTP, with a circuit breaker; decisions 2026-12-28):
   folder, stdin and stderr on `/dev/null`, and its own process group, so
   that the time limit (`time_limit=` in the box.conf of the function,
   default 10 s) kills each process of the run. The runtime is `iwasm`,
-  `--runtime PATH`, or `$MQMAIL_RUNTIME`.
+  `--runtime PATH`, or `$MQPOST_RUNTIME`.
 - The parent looks for function mailboxes (a name SERVICE.FUNCTION.ARITY
   with a module) each 0.5 s and starts a worker for each one with a
   message in `new/`, up to `-j N` (default 4). A worker handles its
@@ -209,7 +209,7 @@ Supervision (as OTP, with a circuit breaker; decisions 2026-12-28):
   the dispatcher when no message waits.
 - A paused function stays paused until the dispatcher restarts.
 - A result of 1 MiB or more is a failure. A reply has
-  `Type: mqmail.reply` and is from the address of the function.
+  `Type: mqpost.reply` and is from the address of the function.
 - **The memory limit** (REQ-093; decision 2026-12-27): the runtime gets a
   copy of the module, `functions/SERVICE/.FUNCTION.PAGES.wasm`, whose
   memory maximum is no more than `memory_limit` (default 64 MiB), so a
@@ -247,16 +247,16 @@ keys listed in `box.conf` before it is in `new/`.
   ARG...` lines. The courier runs the command with no shell (split at
   blanks) and the whole message on stdin, for example
   `far = ssh -T -o BatchMode=yes -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com mq@far.example
-  mqmail receive`. A new
+  mqpost receive`. A new
   transport (TLS, NNCP, a USB stick) is a new command, not a change to
-  mqmail. The `time_limit` of the outbox stops a transport that hangs.
+  mqpost. The `time_limit` of the outbox stops a transport that hangs.
 - **Signed messages that leave** (REQ-140 to REQ-142; decision
   2026-12-28): an outbox checks the signature of each signed message, at
   the send and again when the courier takes it. Its keys are the `key =
   ALG:BASE64[@YYYY-MM-DD]` lines of `hosts.conf` (the keys that may sign
   a message that leaves this machine, for each outbox) and the `key=`
   lines of its own box.conf (for one host). With no key, a signed
-  message is refused: a signature that mqmail can not check is not a good
+  message is refused: a signature that mqpost can not check is not a good
   one. A message with no signature (a bounce, a plain send) passes; the
   other host decides about it.
 - **The names of this machine:** `local = NAME...` in `hosts.conf` lists
@@ -268,14 +268,14 @@ keys listed in `box.conf` before it is in `new/`.
   finish; 3 or 4 dead letter (with a bounce, see REQ-134); any other
   code, also 5 (busy) and 255 (ssh could not connect), a return with
   backoff (REQ-120).
-- **`mqmail courier [HOST] [--once]`** takes from each outbox (or one)
+- **`mqpost courier [HOST] [--once]`** takes from each outbox (or one)
   and runs the transport, one message at a time per host, in order.
-- **`mqmail receive [--peer NAME]`** (REQ-105 to REQ-107) reads one whole
+- **`mqpost receive [--peer NAME]`** (REQ-105 to REQ-107) reads one whole
   message, refuses a To of another host or of an outbox (no relay) and a
   From of this host, and delivers to the To mailbox with `mq_deliver`'s
   checks (and signatures, where the box requires them). The far side
   limits the SSH key of each peer in `authorized_keys`:
-  `restrict,command="mqmail receive --peer laptop" ssh-ed25519 AAAA...`.
+  `restrict,command="mqpost receive --peer laptop" ssh-ed25519 AAAA...`.
   The key can deliver and do nothing else.
 - **Post-quantum transport, no fallback** (blueprint-postquantum, rule
   2): OpenSSH 9.0 and later have the hybrid key exchange
@@ -284,7 +284,7 @@ keys listed in `box.conf` before it is in `new/`.
   (`-o KexAlgorithms=`), and the `sshd_config` of the receiver accepts
   only those two (SECURITY.md), so a link with a classical key exchange
   fails. TLS 1.3 with X25519MLKEM768 can be a transport later, with no
-  change to mqmail. The crypto inventory is in spec/threat-model.md.
+  change to mqpost. The crypto inventory is in spec/threat-model.md.
 
 **Keys as built (decisions 2026-12-28):**
 
@@ -301,7 +301,7 @@ keys listed in `box.conf` before it is in `new/`.
   keys of now (REQ-113), so a removed key also stops its queued messages.
 - **The date window** (REQ-114): `date_window=` (default 86400 s) for a
   mailbox with signatures; a signed Date more than that before or after
-  now is refused. `mqmail clean` removes replay records older than two
+  now is refused. `mqpost clean` removes replay records older than two
   windows (REQ-115), so `got/` no longer grows without end.
 - **Signature files and envelopes** (REQ-116 to REQ-119; decision
   2026-12-28, in place of a long `Signature:` header): a message file
@@ -320,14 +320,14 @@ keys listed in `box.conf` before it is in `new/`.
     which `clean` removes.
   - **The envelope** (REQ-118, REQ-119), the one stream for a message and
     its signature, read by lengths and not by a mark (the form that is
-    safest to parse): the line `mqmail-envelope 1 MLEN SLEN` and a LF,
+    safest to parse): the line `mqpost-envelope 1 MLEN SLEN` and a LF,
     then MLEN bytes of message and SLEN bytes of signature, and no more
     bytes. MLEN and SLEN are decimal, at most 9 digits, with no leading
-    zero. `mqmail sign` writes an envelope; `send --raw` and `receive`
+    zero. `mqpost sign` writes an envelope; `send --raw` and `receive`
     take a message or an envelope; the courier sends an envelope when the
     message has a signature file. Each mailbox keeps the signature of an
     envelope that it accepts, so an outbox can pass it on.
-  - **mqmail never changes a signed message:** an envelope with a
+  - **mqpost never changes a signed message:** an envelope with a
     signature must have its `Date:` and `Message-ID:` already.
   - `clean` removes the signature files older than its limit, but not
     the ones of a message that is still in `new/` or `cur/`.
@@ -337,10 +337,10 @@ keys listed in `box.conf` before it is in `new/`.
 - **Post-quantum signatures, later** (decision 2026-12-28, by best
   practice): key exchange first (the SSH transport has it now), then
   signatures on the slower clock of CNSA 2.0, because a forgery needs a
-  quantum computer at the time of the check, and a signed mqmail message
+  quantum computer at the time of the check, and a signed mqpost message
   lives one date window. The algorithm name `ed25519+mldsa65` is kept for
   the hybrid (both signatures must be good), with mldsa-native (PQ Code
-  Package) as the planned code. Do it sooner if mqmail signs long-lived
+  Package) as the planned code. Do it sooner if mqpost signs long-lived
   things, such as modules. The header name `Encryption:` is kept for
   end-to-end encryption later (X25519, then a hybrid with ML-KEM).
 
@@ -353,15 +353,15 @@ keys listed in `box.conf` before it is in `new/`.
   message that gets 5 and tries again later.
 - **The quota** (`quota=` messages per minute; REQ-133) is a token bucket
   per sender: the key id of a signed message, else the `--peer` of
-  `mqmail receive`. A local send with no signature has no quota: it is
+  `mqpost receive`. A local send with no signature has no quota: it is
   the owner. The buckets are files in `quota/` of the mailbox, changed
   under an `fcntl` lock. A bounce counts against the quota of its target
-  as the sender `mqmail.bounce`.
+  as the sender `mqpost.bounce`.
 - **No backscatter** (REQ-134): a bounce goes to another host only when
   the message has a good signature now. `receive` refuses a From of this
   host (REQ-107), so a local bounce target is always a local sender.
 
-**Later, not now** (2026-12-27): a bridge to AMQP, so that mqmail
+**Later, not now** (2026-12-27): a bridge to AMQP, so that mqpost
 mailboxes can speak to AMQP brokers and clients. Not designed and not
 planned for the first version; nothing in the core depends on it.
 
@@ -392,17 +392,17 @@ types=               # if set, the only Type: values accepted
 ## The command and the library
 
 ```
-mqmail send ADDRESS [--type T] [--from A] [--reply-to A] [--in-reply-to ID]
+mqpost send ADDRESS [--type T] [--from A] [--reply-to A] [--in-reply-to ID]
             [--expires SECS] [--ephemeral] [--raw] < body
-mqmail take BOX            prints the path of the claimed message (nothing: empty)
-mqmail finish PATH | return PATH
-mqmail watch BOX [--timeout SECS]   waits for a message, prints its path in new/, exits
-mqmail count BOX | ls BOX | show PATH | header PATH NAME | body PATH
+mqpost take BOX            prints the path of the claimed message (nothing: empty)
+mqpost finish PATH | return PATH
+mqpost watch BOX [--timeout SECS]   waits for a message, prints its path in new/, exits
+mqpost count BOX | ls BOX | show PATH | header PATH NAME | body PATH
                            ls: "FOLDER PATH" for new/ then cur/, oldest first
-mqmail --version
-mqmail dispatch [-j N] [--once] [--runtime PATH]   runs the functions
-mqmail keygen FILE | pubkey FILE | sign FILE < message
-mqmail clean BOX --older-than SECS   prints the number removed
+mqpost --version
+mqpost dispatch [-j N] [--once] [--runtime PATH]   runs the functions
+mqpost keygen FILE | pubkey FILE | sign FILE < message
+mqpost clean BOX --older-than SECS   prints the number removed
 ```
 
 Exit codes: 0 done, 1 error, 2 usage, 3 refused (size, headers, arity,
@@ -410,12 +410,12 @@ address, signature), 4 unsafe (a link, a wrong owner or mode), 5 busy (a
 limit, the disk reserve, a quota: try again later).
 
 ```
-mqmail courier [HOST] [--once]      moves the outboxes to their hosts
-mqmail receive [--peer NAME]        one message on stdin, from a transport
-mqmail resume ADDRESS               closes the breaker of a function
+mqpost courier [HOST] [--once]      moves the outboxes to their hosts
+mqpost receive [--peer NAME]        one message on stdin, from a transport
+mqpost resume ADDRESS               closes the breaker of a function
 ```
 
-The C API is in `include/mqmail.h`; the command is a thin layer over it
+The C API is in `include/mqpost.h`; the command is a thin layer over it
 (REQ-070).
 
 ## Security
@@ -435,19 +435,19 @@ The C API is in `include/mqmail.h`; the command is a thin layer over it
   Ed25519 (RFC 8032, SHA-512: Monocypher's `optional/monocypher-ed25519`)
   of those bytes; BASE64 is the 64 bytes in standard base64.
 - **Keys:** a secret key is the base64 of a 32-byte seed in a file of
-  mode 0600; a public key is the base64 of 32 bytes. `mqmail keygen FILE`
-  makes a secret key and prints its public key; `mqmail sign FILE <
+  mode 0600; a public key is the base64 of 32 bytes. `mqpost keygen FILE`
+  makes a secret key and prints its public key; `mqpost sign FILE <
   message` adds `Date:` and `Message-ID:` when they are missing and
-  writes an envelope of the message and its signature; `mqmail send
+  writes an envelope of the message and its signature; `mqpost send
   --raw` delivers it.
 - **A mailbox with `signatures=yes`** accepts only `mq_deliver` of a
   message with `Date:`, `Message-ID:`, and a good signature from a
   `key=` of its box.conf (REQ-061); `mq_send` to it is refused, because it can not sign.
-  mqmail never adds a header to a signed message.
+  mqpost never adds a header to a signed message.
 - **Replays** (REQ-094): the mailbox keeps the folder `got/`, with one
   file per Message-ID that it accepted, named by the BLAKE2b-256 of the
   ID and made with `O_EXCL`, so two copies at the same time can not both
-  pass. `mqmail clean` does not remove `got/`: a replay must fail also
+  pass. `mqpost clean` does not remove `got/`: a replay must fail also
   after a clean (see risks.md).
 - Vendored in `vendor/monocypher/` (4.0.3, SHA-512 checked against
   monocypher.org), with its licence.
@@ -463,7 +463,7 @@ The C API is in `include/mqmail.h`; the command is a thin layer over it
 ## Build
 
 C99 with POSIX.1-2008 (`-std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra
--Werror`). `make` builds `mqmail` and `libmqmail.a`; `make test` runs
+-Werror`). `make` builds `mqpost` and `libmqpost.a`; `make test` runs
 tests/ (TAP); `make lint` checks the spec with the BluePrint linters.
 Example functions in `examples/` build to WASI with `zig cc -target
 wasm32-wasi` or clang with a WASI sysroot.

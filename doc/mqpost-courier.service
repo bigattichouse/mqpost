@@ -2,14 +2,14 @@
 # The outboxes are on disk, so a restart is safe; a message waits in
 # out.HOST until its transport takes it.
 #
-#   cp doc/mqmail-courier.service ~/.config/systemd/user/
-#   systemctl --user enable --now mqmail-courier
+#   cp doc/mqpost-courier.service ~/.config/systemd/user/
+#   systemctl --user enable --now mqpost-courier
 [Unit]
-Description=mqmail courier: moves the outboxes to their hosts
+Description=mqpost courier: moves the outboxes to their hosts
 After=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/mqmail courier
+ExecStart=/usr/local/bin/mqpost courier
 Restart=on-failure
 RestartSec=5
 # ssh needs the agent of the user, if the key has a passphrase.

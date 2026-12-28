@@ -3,7 +3,7 @@
 #include <fcntl.h>
 #include <time.h>
 #include "tap.h"
-#include "mqmail.h"
+#include "mqpost.h"
 #include "internal.h"
 #include "monocypher-ed25519.h"
 
@@ -79,7 +79,7 @@ static void write_conf(const char *name, const char *conf)
 static char *envelope(const char *msg, size_t mlen, const char *sig, size_t slen, size_t *len)
 {
     char head[64];
-    size_t hl = (size_t)snprintf(head, sizeof head, "mqmail-envelope 1 %lu %lu\n",
+    size_t hl = (size_t)snprintf(head, sizeof head, "mqpost-envelope 1 %lu %lu\n",
                                  (unsigned long)mlen, (unsigned long)slen);
     char *e = malloc(hl + mlen + slen + 1);
 
@@ -167,7 +167,7 @@ static void keys_v110_v115(const char *s1, const char *p1, const char *s2, const
         const char *mp, *sp;
         size_t ml, sl;
         mq__envelope(m, l, &mp, &ml, &sp, &sl);
-        hl = (size_t)snprintf(head, sizeof head, "mqmail-envelope 1 %lu %lu\n", (unsigned long)ml + 1, (unsigned long)sl);
+        hl = (size_t)snprintf(head, sizeof head, "mqpost-envelope 1 %lu %lu\n", (unsigned long)ml + 1, (unsigned long)sl);
         forged = malloc(hl + ml + sl);
         memcpy(forged, head, hl);
         memcpy(forged + hl, mp, ml + sl);

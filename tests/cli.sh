@@ -1,10 +1,10 @@
 #!/bin/sh
 # The command: V-001 V-004 V-013 V-014 V-060 V-070 V-084 V-085 V-090 V-092.
-MQ=${MQ:-build/mqmail}
+MQ=${MQ:-build/mqpost}
 TAKE=${TAKE:-build/tests/take_body}
-ROOT=$(mktemp -d "${TMPDIR:-/tmp}/mqmail-cli-XXXXXX")
-MQMAIL_ROOT=$ROOT/root
-export MQMAIL_ROOT
+ROOT=$(mktemp -d "${TMPDIR:-/tmp}/mqpost-cli-XXXXXX")
+MQPOST_ROOT=$ROOT/root
+export MQPOST_ROOT
 n=0
 failed=0
 
@@ -27,7 +27,7 @@ echo hello > "$IN"
 c=$(code "$MQ" send mq://local/notes)
 [ "$c" = 0 ] && [ -d "$ROOT/root/notes/tmp" ] && [ -d "$ROOT/root/notes/cur" ] &&
     [ -d "$ROOT/root/notes/done" ] && [ "$(ls "$ROOT/root/notes/new" | wc -l)" -eq 1 ]
-ok $? "V-001 create-on-send: mqmail send makes the mailbox and puts one message in new"
+ok $? "V-001 create-on-send: mqpost send makes the mailbox and puts one message in new"
 
 # V-013 size-limit
 "$MQ" count small > /dev/null
@@ -96,7 +96,7 @@ ok $? "V-090 clock-step: a send after a clock step sorts after the newest messag
 
 # V-092 ephemeral-owner, at the command
 T=$ROOT/tmpdir
-mkdir -p "$T/mqmail-$(id -u)" && chmod 0777 "$T/mqmail-$(id -u)"
+mkdir -p "$T/mqpost-$(id -u)" && chmod 0777 "$T/mqpost-$(id -u)"
 echo x > "$IN"
 TMPDIR=$T "$MQ" send --ephemeral mq://local/scratch < "$IN" > /dev/null 2>&1
 [ $? = 4 ]
@@ -175,7 +175,7 @@ mkdir -p "$ROOT/root/fn.f.0"
 echo "until=9999999999" > "$ROOT/root/fn.f.0/.breaker"
 [ "$(code "$MQ" resume mq://local/fn/f/0)" = 0 ] && [ ! -e "$ROOT/root/fn.f.0/.breaker" ] &&
     [ "$(code "$MQ" resume mq://local/fn/f/0)" = 1 ]
-ok $? "V-127 resume: mqmail resume closes the breaker; exit 1 when it is not open"
+ok $? "V-127 resume: mqpost resume closes the breaker; exit 1 when it is not open"
 
 # V-117 signature-first, V-119 envelope-lengths, at the command
 if command -v strace > /dev/null 2>&1; then
@@ -207,7 +207,7 @@ first=$(echo "$out" | sed -n 1p); last=$(echo "$out" | sed -n 3p)
 [ "$(echo "$out" | wc -l)" -eq 3 ] && case $first in "new "*) true;; *) false;; esac &&
     [ "$("$MQ" body "${first#new }")" = two ] && [ "$last" = "cur $m" ]
 ok $? "command: ls lists new (oldest first) and then cur, as FOLDER PATH"
-[ "$("$MQ" --version)" = "mqmail 0.1.0" ]
+[ "$("$MQ" --version)" = "mqpost 0.1.0" ]
 ok $? "command: --version"
 
 # V-004 durable-sync: fsync of the file, the rename, then fsync of new/.
@@ -223,7 +223,7 @@ if command -v strace > /dev/null 2>&1; then
     mkdir "$ROOT/tmp2"
     TMPDIR=$ROOT/tmp2 strace -f -e trace=fsync,fdatasync -o "$ROOT/trace2" \
         "$MQ" send --ephemeral mq://local/eph < "$IN" > /dev/null 2>&1
-    [ -d "$ROOT/tmp2/mqmail-$(id -u)/eph/new" ] && ! grep -q fsync "$ROOT/trace2"
+    [ -d "$ROOT/tmp2/mqpost-$(id -u)/eph/new" ] && ! grep -q fsync "$ROOT/trace2"
     ok $? "V-004 durable-sync: an ephemeral send has no fsync"
 else
     skip "no strace" "V-004 durable-sync"

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Between machines: two roots, A (this machine) and B (the other host).
 # V-100 to V-107, V-133, V-134.
-MQ=$(cd "$(dirname "${MQ:-build/mqmail}")" && pwd)/$(basename "${MQ:-build/mqmail}")
+MQ=$(cd "$(dirname "${MQ:-build/mqpost}")" && pwd)/$(basename "${MQ:-build/mqpost}")
 FAKE=$(cd tests && pwd)/fake-transport
-T=$(mktemp -d "${TMPDIR:-/tmp}/mqmail-courier-XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/mqpost-courier-XXXXXX")
 A=$T/a
 B=$T/b
 mkdir -p "$A" "$B"
@@ -14,8 +14,8 @@ ok() {
     n=$((n + 1))
     if [ "$1" -eq 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed=1; fi
 }
-a() { MQMAIL_ROOT=$A "$MQ" "$@"; }
-b() { MQMAIL_ROOT=$B "$MQ" "$@"; }
+a() { MQPOST_ROOT=$A "$MQ" "$@"; }
+b() { MQPOST_ROOT=$B "$MQ" "$@"; }
 count() { ls "$1" 2>/dev/null | wc -l | tr -d ' '; }
 
 # B is the host "far" for A; its hosts.conf says so.
@@ -24,7 +24,7 @@ echo "local = far" > "$B/hosts.conf"
 cat > "$A/hosts.conf" <<CONF
 # the names of this machine, and the transports
 local = near
-far = env MQMAIL_ROOT=$B $MQ receive --peer laptop
+far = env MQPOST_ROOT=$B $MQ receive --peer laptop
 refuser = $FAKE 3
 busy    = $FAKE 5
 CONF
@@ -51,7 +51,7 @@ a courier refuser --once
 [ "$(count "$A/out.refuser/dead")" = 1 ]
 ok $? "V-103 courier-refused: exit code 3 from the transport puts the message in dead"
 m=$A/me/new/$(ls "$A/me/new" 2>/dev/null | head -1)
-[ "$(count "$A/me/new")" = 1 ] && [ "$(a header "$m" Type)" = mqmail.bounce ]
+[ "$(count "$A/me/new")" = 1 ] && [ "$(a header "$m" Type)" = mqpost.bounce ]
 ok $? "V-103 courier-refused: a bounce to the local sender"
 
 # V-104: busy or away: the message waits for a later try.

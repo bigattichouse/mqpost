@@ -16,14 +16,14 @@ static unsigned long next(void)
 }
 
 static const char *const seeds[] = {
-    "From: mq://laptop/notes\nTo: mq://local/notes/add/2\nDate: Sun, 27 Dec 2026 18:40:00 +0000\nMessage-ID: <1.2.3.4.h@mqmail>\nArgs: 2\n\n2\n3\n",
+    "From: mq://laptop/notes\nTo: mq://local/notes/add/2\nDate: Sun, 27 Dec 2026 18:40:00 +0000\nMessage-ID: <1.2.3.4.h@mqpost>\nArgs: 2\n\n2\n3\n",
     "Type: t\n\nbody",
     "\n",
     "Type:\n\n",
     ":\n\n",
     "Signature: ed25519:AAAA\nIn-Reply-To: <x>\nReply-To: mq://a/b\nExpires: x\n\n",
-    "mqmail-envelope 1 12 4\nType: t\n\nb\nsig\n",
-    "mqmail-envelope 1 0 0\n",
+    "mqpost-envelope 1 12 4\nType: t\n\nb\nsig\n",
+    "mqpost-envelope 1 0 0\n",
 };
 
 static const char pieces[] = "\n\r\0: \tTypeFromArgs-ID";

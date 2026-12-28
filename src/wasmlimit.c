@@ -1,4 +1,4 @@
-/* mqmail: the memory limit of a function (REQ-093).
+/* mqpost: the memory limit of a function (REQ-093).
  *
  * A WebAssembly module declares the minimum and maximum size of each of
  * its memories. The dispatcher gives the runtime a copy of the module

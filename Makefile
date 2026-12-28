@@ -1,4 +1,4 @@
-# mqmail — build, test, and check the spec.
+# mqpost — build, test, and check the spec.
 CC      ?= cc
 CFLAGS  ?= -O2
 # REQ-152: hardening of the compiler and the linker, also apart from CFLAGS.
@@ -18,9 +18,9 @@ PREFIX  ?= /usr/local
 DESTDIR ?=
 
 .PHONY: all test lint clean wasm install uninstall check fuzz analyze
-all: build/mqmail build/libmqmail.a
+all: build/mqpost build/libmqpost.a
 
-build/%.o: src/%.c include/mqmail.h src/internal.h
+build/%.o: src/%.c include/mqpost.h src/internal.h
 	@mkdir -p build
 	$(CC) $(STD) $(HARDEN) $(CFLAGS) -c $< -o $@
 
@@ -29,27 +29,27 @@ build/vendor/%.o: vendor/monocypher/%.c vendor/monocypher/monocypher.h
 	@mkdir -p build/vendor
 	$(CC) $(STD) $(HARDEN) $(CFLAGS) -Ivendor/monocypher -c $< -o $@
 
-build/sign.o: src/sign.c include/mqmail.h src/internal.h
+build/sign.o: src/sign.c include/mqpost.h src/internal.h
 	@mkdir -p build
 	$(CC) $(STD) $(HARDEN) $(CFLAGS) -Ivendor/monocypher -c $< -o $@
 
-build/libmqmail.a: $(LIBOBJ)
+build/libmqpost.a: $(LIBOBJ)
 	@mkdir -p build
 	ar rcs $@ $^
 
-build/mqmail: src/main.c build/libmqmail.a
-	$(CC) $(STD) $(HARDEN) $(CFLAGS) $(LDHARDEN) -o $@ src/main.c build/libmqmail.a
+build/mqpost: src/main.c build/libmqpost.a
+	$(CC) $(STD) $(HARDEN) $(CFLAGS) $(LDHARDEN) -o $@ src/main.c build/libmqpost.a
 
 TESTSRC := $(wildcard tests/test_*.c) tests/take_body.c
 TESTBIN := $(TESTSRC:tests/%.c=build/tests/%)
 SAN     := -fsanitize=address,undefined -fno-sanitize-recover=all -g
 
-build/tests/%: tests/%.c tests/tap.h src/internal.h build/libmqmail.a
+build/tests/%: tests/%.c tests/tap.h src/internal.h build/libmqpost.a
 	@mkdir -p build/tests
-	$(CC) $(STD) $(CFLAGS) -Isrc -Ivendor/monocypher -o $@ $< build/libmqmail.a
+	$(CC) $(STD) $(CFLAGS) -Isrc -Ivendor/monocypher -o $@ $< build/libmqpost.a
 
 # V-031: the watch test with the poll fallback only.
-build/tests/test_watch_poll: tests/test_watch.c tests/tap.h $(LIBSRC) $(VENDOR) src/internal.h include/mqmail.h
+build/tests/test_watch_poll: tests/test_watch.c tests/tap.h $(LIBSRC) $(VENDOR) src/internal.h include/mqpost.h
 	@mkdir -p build/tests
 	$(CC) $(STD) $(CFLAGS) -DMQ_POLL_ONLY -Isrc -Ivendor/monocypher -o $@ tests/test_watch.c $(LIBSRC) $(VENDOR)
 
@@ -85,7 +85,7 @@ FUZZ_BIN     := $(FUZZ_TARGETS:%=build/fuzz/fuzz_%)
 FUZZ_CFLAGS  := -std=c99 -D_POSIX_C_SOURCE=200809L -Iinclude -Isrc -Ivendor/monocypher -g -O1 \
                 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all
 
-build/fuzz/fuzz_%: tests/fuzz/fuzz_%.c $(LIBSRC) $(VENDOR) src/internal.h include/mqmail.h
+build/fuzz/fuzz_%: tests/fuzz/fuzz_%.c $(LIBSRC) $(VENDOR) src/internal.h include/mqpost.h
 	@mkdir -p build/fuzz
 	clang $(FUZZ_CFLAGS) -o $@ $< $(LIBSRC) $(VENDOR)
 
@@ -119,8 +119,8 @@ valgrind: $(VALGRIND_TESTS:%=build/tests/%)
 	done; exit $$status
 
 # Each test program and script prints TAP; a failure fails the target.
-test: export MQMAIL_TEST_WASM = $(if $(WASI_SDK),$(CURDIR)/build/wasm)
-test: export MQMAIL_TEST_IWASM = $(IWASM)
+test: export MQPOST_TEST_WASM = $(if $(WASI_SDK),$(CURDIR)/build/wasm)
+test: export MQPOST_TEST_IWASM = $(IWASM)
 test: all $(TESTBIN) build/tests/test_watch_poll build/tests/fuzz_parse $(WASM)
 	@status=0; \
 	for t in build/tests/test_* build/tests/fuzz_parse; do \
@@ -156,17 +156,17 @@ check:
 install: all
 	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib $(DESTDIR)$(PREFIX)/include \
 	         $(DESTDIR)$(PREFIX)/share/man/man1
-	cp build/mqmail $(DESTDIR)$(PREFIX)/bin/mqmail
-	cp build/libmqmail.a $(DESTDIR)$(PREFIX)/lib/libmqmail.a
-	cp include/mqmail.h $(DESTDIR)$(PREFIX)/include/mqmail.h
-	chmod 0755 $(DESTDIR)$(PREFIX)/bin/mqmail
-	cp doc/mqmail.1 $(DESTDIR)$(PREFIX)/share/man/man1/mqmail.1
-	chmod 0644 $(DESTDIR)$(PREFIX)/lib/libmqmail.a $(DESTDIR)$(PREFIX)/include/mqmail.h \
-	           $(DESTDIR)$(PREFIX)/share/man/man1/mqmail.1
+	cp build/mqpost $(DESTDIR)$(PREFIX)/bin/mqpost
+	cp build/libmqpost.a $(DESTDIR)$(PREFIX)/lib/libmqpost.a
+	cp include/mqpost.h $(DESTDIR)$(PREFIX)/include/mqpost.h
+	chmod 0755 $(DESTDIR)$(PREFIX)/bin/mqpost
+	cp doc/mqpost.1 $(DESTDIR)$(PREFIX)/share/man/man1/mqpost.1
+	chmod 0644 $(DESTDIR)$(PREFIX)/lib/libmqpost.a $(DESTDIR)$(PREFIX)/include/mqpost.h \
+	           $(DESTDIR)$(PREFIX)/share/man/man1/mqpost.1
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/mqmail $(DESTDIR)$(PREFIX)/lib/libmqmail.a \
-	      $(DESTDIR)$(PREFIX)/include/mqmail.h $(DESTDIR)$(PREFIX)/share/man/man1/mqmail.1
+	rm -f $(DESTDIR)$(PREFIX)/bin/mqpost $(DESTDIR)$(PREFIX)/lib/libmqpost.a \
+	      $(DESTDIR)$(PREFIX)/include/mqpost.h $(DESTDIR)$(PREFIX)/share/man/man1/mqpost.1
 
 clean:
 	rm -rf build

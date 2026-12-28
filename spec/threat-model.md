@@ -1,4 +1,4 @@
-# mqmail — threat model
+# mqpost — threat model
 
 STRIDE at each trust boundary (blueprint-security, "Secure Development
 Lifecycle"). Each threat names the requirement that mitigates it, or says
@@ -9,7 +9,7 @@ to a boundary.
 
 - The messages in the mailboxes (their content, their order, that each one
   arrives one time).
-- The secret keys (`mqmail keygen`), and the `key=` lists of the receivers.
+- The secret keys (`mqpost keygen`), and the `key=` lists of the receivers.
 - The data folders of the functions (`ROOT/data/SERVICE`).
 - The machine: its disk, its memory, its CPU, its user account.
 
@@ -18,7 +18,7 @@ to a boundary.
 | # | Boundary | The other side | What it sends in |
 |---|---|---|---|
 | B1 | A local sender → a mailbox | The owner's own programs (same user) | message bodies, header values, whole messages (`--raw`) |
-| B2 | A peer → `mqmail receive` | Another host, by its SSH key | whole messages and envelopes |
+| B2 | A peer → `mqpost receive` | Another host, by its SSH key | whole messages and envelopes |
 | B3 | A message → a function (the dispatcher) | The sender of the message | the arguments of a WebAssembly module |
 | B4 | A module → the dispatcher | The author of the module | a result on stdout, its memory, its time |
 | B5 | Other users of the machine → the files | Users with no rights to the mailboxes | links, files in shared temp folders |
@@ -35,7 +35,7 @@ to a boundary.
 | A stolen secret key | B2 | Key end dates, removal stops queued messages too | REQ-112, REQ-113 |
 | A false sender gets bounces (backscatter) | B2 | No bounce to another host without a good signature | REQ-134 |
 | A forged message leaves this host | B6 | The outbox checks each signature with its keys | REQ-140 to REQ-142 |
-| A peer with a valid SSH key gets a shell | B2 | `restrict,command="mqmail receive --peer NAME"` | design.md, Courier |
+| A peer with a valid SSH key gets a shell | B2 | `restrict,command="mqpost receive --peer NAME"` | design.md, Courier |
 
 ### Tampering
 
@@ -94,7 +94,7 @@ to a boundary.
 (blueprint-postquantum, rule 9; review with each change.)
 
 ```blueprint
-Crypto Mqmail {
+Crypto Mqpost {
   links: [
     { peer: "other hosts (the courier)", transport: "SSH (OpenSSH 9.0+)",
       key_exchange: "mlkem768x25519-sha256 or sntrup761x25519-sha512 only, at both ends (no fallback)",
@@ -103,7 +103,7 @@ Crypto Mqmail {
   signatures: { objects: "messages", algorithm: "ed25519 (Monocypher, RFC 8032)",
                 agility: "ALG:KEYID:SIG in sig/HASH; a table of algorithms; unknown names refused",
                 size: "a signature file of up to 131072 bytes (REQ-153): each planned PQ signature fits",
-                plan: "ed25519+mldsa65 (mldsa-native), both must be good; sooner if mqmail signs long-lived objects" },
+                plan: "ed25519+mldsa65 (mldsa-native), both must be good; sooner if mqpost signs long-lived objects" },
   hashes: { use: "names of signature files and replay records; key ids", algorithm: "BLAKE2b-256",
             note: "names only: a signature is checked over the message bytes" },
   at_rest: { data: "queued messages", encryption: "none (file modes 0700/0600); accepted",
@@ -115,5 +115,5 @@ Crypto Mqmail {
 ## Out of scope
 
 - An attacker with the user's account: that user owns the mailboxes.
-- The security of the WASI runtime and of OpenSSH themselves: mqmail uses
+- The security of the WASI runtime and of OpenSSH themselves: mqpost uses
   maintained versions and documents the minimum (`SECURITY.md`).

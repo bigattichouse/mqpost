@@ -1,4 +1,4 @@
-/* mqmail: the mailbox core (spec/design.md, "On disk").
+/* mqpost: the mailbox core (spec/design.md, "On disk").
  *
  * A mailbox is a directory with the folders tmp, new, cur, done, and dead.
  * mq_open opens each folder one time, relative to the mailbox and with no
@@ -94,7 +94,7 @@ static int mkdir_p(const char *path)
     return 0;
 }
 
-/* The root of the ephemeral mailboxes: $TMPDIR/mqmail-UID, made by this
+/* The root of the ephemeral mailboxes: $TMPDIR/mqpost-UID, made by this
  * user with the mode 0700, and no link (REQ-003, REQ-092). */
 static int ephemeral_root(char *out, size_t outlen)
 {
@@ -104,7 +104,7 @@ static int ephemeral_root(char *out, size_t outlen)
 
     if (tmp == NULL || tmp[0] == '\0')
         tmp = "/tmp";
-    n = snprintf(out, outlen, "%s/mqmail-%ld", tmp, (long)geteuid());
+    n = snprintf(out, outlen, "%s/mqpost-%ld", tmp, (long)geteuid());
     if (n < 0 || (size_t)n >= outlen) {
         errno = ENAMETOOLONG;
         return MQ_ERR;
@@ -120,7 +120,7 @@ static int ephemeral_root(char *out, size_t outlen)
 
 int mq__durable_root(char *out, size_t outlen)
 {
-    const char *r = getenv("MQMAIL_ROOT");
+    const char *r = getenv("MQPOST_ROOT");
     int n;
 
     if (r != NULL && r[0] != '\0') {
@@ -131,7 +131,7 @@ int mq__durable_root(char *out, size_t outlen)
             errno = ENOENT;
             return MQ_ERR;
         }
-        n = snprintf(out, outlen, "%s/.local/share/mqmail", home);
+        n = snprintf(out, outlen, "%s/.local/share/mqpost", home);
     }
     if (n < 0 || (size_t)n >= outlen) {
         errno = ENAMETOOLONG;
@@ -188,7 +188,7 @@ static int parse_long(const char *s, long *out)
     return 0;
 }
 
-/* Read box.conf (spec/design.md, "box.conf"). A key that mqmail does not
+/* Read box.conf (spec/design.md, "box.conf"). A key that mqpost does not
  * enforce yet (signatures=yes) makes the open fail, so that a mailbox is
  * never less safe than its owner wrote. */
 static int read_conf(mq_box *b)
@@ -646,7 +646,7 @@ static int self_name(const char *root, char *out, size_t len)
     return 0;
 }
 
-/* The root for flags when root is NULL ($MQMAIL_ROOT or the ephemeral one). */
+/* The root for flags when root is NULL ($MQPOST_ROOT or the ephemeral one). */
 static int resolve_root(const char *root, int flags, char *buf, size_t len, const char **out)
 {
     int rc;
@@ -964,7 +964,7 @@ static int type_allowed(const mq_box *b, const char *type, size_t tlen)
 static int copy_id(const char *base, char *id, size_t idlen)
 {
     if (id != NULL && idlen > 0 &&
-        (size_t)snprintf(id, idlen, "<%s@mqmail>", base) >= idlen) {
+        (size_t)snprintf(id, idlen, "<%s@mqpost>", base) >= idlen) {
         errno = ERANGE;
         return MQ_ERR;
     }
@@ -1035,7 +1035,7 @@ int mq_send(mq_box *box, const mq_headers *h, const void *body, size_t len,
     if (h->from) ADD("From", h->from);
     if (h->to) ADD("To", h->to);
     ADD("Date", date);
-    off += (size_t)snprintf(buf + off, cap - off, "Message-ID: <%s@mqmail>\n", base);
+    off += (size_t)snprintf(buf + off, cap - off, "Message-ID: <%s@mqpost>\n", base);
     if (h->in_reply_to) ADD("In-Reply-To", h->in_reply_to);
     if (h->reply_to) ADD("Reply-To", h->reply_to);
     if (h->expires_in > 0) ADD("Expires", expires);
@@ -1190,7 +1190,7 @@ static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *
     }
     if (m.count + 2 > MQ_MAX_HEADERS && (!mq__find(&m, "Date") || !mq__find(&m, "Message-ID")))
         return MQ_EREFUSED;
-    /* mqmail never changes a signed message: it must have its Date and
+    /* mqpost never changes a signed message: it must have its Date and
      * Message-ID already. */
     if (sig != NULL && (mq__find(&m, "Date") == NULL || mq__find(&m, "Message-ID") == NULL))
         return MQ_EREFUSED;
@@ -1200,7 +1200,7 @@ static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *
         return MQ_EREFUSED;
     if (box->signatures) {
         /* REQ-061: a good signature from a listed key, on a message that
-         * needs no header from mqmail. REQ-094: a Message-ID that the
+         * needs no header from mqpost. REQ-094: a Message-ID that the
          * mailbox got before is a replay. */
         const mq_hdr *id = mq__find(&m, "Message-ID"), *dh = mq__find(&m, "Date");
         struct timespec now;
@@ -1236,7 +1236,7 @@ static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *
         rc = MQ_ERR;
         goto unget;
     }
-    /* A message keeps its own Date and Message-ID; mqmail adds them when
+    /* A message keeps its own Date and Message-ID; mqpost adds them when
      * they are missing (REQ-011). */
     if (mq__find(&m, "Date") == NULL) {
         mq__date(ts.tv_sec, date, sizeof date);
@@ -1244,7 +1244,7 @@ static int deliver_as(mq_box *box, const void *input, size_t inlen, const char *
     }
     mid = mq__find(&m, "Message-ID");
     if (mid == NULL)
-        hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s@mqmail>\n", base);
+        hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s@mqpost>\n", base);
 
     /* REQ-117: the signature first. (hl is 0 for a signed message.) */
     if (sig != NULL && (rc = write_sig(box, msg, len, sig, slen)) != MQ_OK)
@@ -1532,7 +1532,7 @@ static void bounce(mq_box *box, const char *name, const char *reason)
         return;
     }
     h = mq__find(&m, "Type");
-    if (h && h->value_len == 13 && memcmp(h->value, "mqmail.bounce", 13) == 0) {
+    if (h && h->value_len == 13 && memcmp(h->value, "mqpost.bounce", 13) == 0) {
         free(buf);
         return;
     }
@@ -1567,7 +1567,7 @@ static void bounce(mq_box *box, const char *name, const char *reason)
      * the courier must not stop the bounce to a new mailbox. */
     if (mq_open_address(box->root, to, box->flags & MQ_EPHEMERAL, &dst) != MQ_OK)
         return;
-    if (quota_take(dst, "mqmail.bounce") != MQ_OK) {
+    if (quota_take(dst, "mqpost.bounce") != MQ_OK) {
         mq_close(dst);                  /* bounces count in the quota of the target */
         return;
     }
@@ -1575,7 +1575,7 @@ static void bounce(mq_box *box, const char *name, const char *reason)
     memset(&bh, 0, sizeof bh);
     bh.from = from;
     bh.to = to;
-    bh.type = "mqmail.bounce";
+    bh.type = "mqpost.bounce";
     bh.in_reply_to = id[0] ? id : NULL;
     snprintf(body, sizeof body, "reason: %s\nmessage: %s\nmailbox: %s\n", reason, id, box->name);
     mq_send(dst, &bh, body, strlen(body), NULL, 0);
@@ -2132,7 +2132,7 @@ int mq__envelope_of(mq_box *box, const char *path, char **out, size_t *outlen)
         free(msg);
         return rc;
     }
-    hl = (size_t)snprintf(head, sizeof head, "mqmail-envelope 1 %lu %lu\n", (unsigned long)mlen,
+    hl = (size_t)snprintf(head, sizeof head, "mqpost-envelope 1 %lu %lu\n", (unsigned long)mlen,
                           (unsigned long)slen);
     *out = malloc(hl + mlen + slen);
     if (*out == NULL) {

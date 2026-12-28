@@ -1,4 +1,4 @@
-/* mqmail: signatures (REQ-061, REQ-094; spec/design.md, "Signatures as
+/* mqpost: signatures (REQ-061, REQ-094; spec/design.md, "Signatures as
  * built").
  *
  * The signed bytes are the whole message file; the signature is a file of
@@ -240,7 +240,7 @@ int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t 
     if ((a = key_pair(secret, sk, pk)) == NULL)
         return MQ_EREFUSED;
 
-    /* The headers that a receiver needs; they are signed too, and mqmail
+    /* The headers that a receiver needs; they are signed too, and mqpost
      * never changes a signed message after this. */
     if (mq__find(&m, "Date") == NULL) {
         struct timespec ts;
@@ -265,7 +265,7 @@ int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t 
             hex[2 * i + 1] = "0123456789abcdef"[rnd[i] & 15];
         }
         hex[32] = '\0';
-        hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s.%s@mqmail>\n", hex, host);
+        hl += (size_t)snprintf(head + hl, sizeof head - hl, "Message-ID: <%s.%s@mqpost>\n", hex, host);
     }
 
     /* The message: the new headers, then the message as it is. Its
@@ -286,7 +286,7 @@ int mq_sign(const char *secret, const void *msg, size_t len, char **out, size_t 
     line[sl++] = '\n';
 
     /* The envelope (REQ-118): its line, the message, the signature. */
-    el = (size_t)snprintf(env, sizeof env, "mqmail-envelope 1 %lu %lu\n", (unsigned long)n, (unsigned long)sl);
+    el = (size_t)snprintf(env, sizeof env, "mqpost-envelope 1 %lu %lu\n", (unsigned long)n, (unsigned long)sl);
     memmove(buf + el, buf + sizeof env, n);
     memcpy(buf, env, el);
     memcpy(buf + el + n, line, sl);

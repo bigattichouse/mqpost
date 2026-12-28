@@ -1,6 +1,6 @@
 #!/bin/sh
-# V-152 hardened-build: the command mqmail has the hardening of the build.
-MQ=${MQ:-build/mqmail}
+# V-152 hardened-build: the command mqpost has the hardening of the build.
+MQ=${MQ:-build/mqpost}
 n=0
 failed=0
 ok() {
